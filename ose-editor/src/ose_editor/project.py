@@ -230,10 +230,18 @@ class Project:
             self.check_revision(revision)
             before = self.snapshot()
             try:
-                self.execute(command)
+                action = command['action']
+                result = self.execute(command)
+                created_handler = result if action == 'create_python_handler' else None
                 after = self.snapshot()
                 changes = []
-                previous = {} if command.get('action') == 'initialize_project' else before['documents']
+                previous = {} if action == 'initialize_project' else before['documents']
+                history_before = before
+                if created_handler and created_handler in previous:
+                    # The handler disappeared on disk before this explicit creation.
+                    previous = dict(previous)
+                    del previous[created_handler]
+                    history_before = {**before, 'documents': previous}
                 for key in sorted(set(previous) | set(after['documents'])):
                     old, new = previous.get(key, ''), after['documents'].get(key, '')
                     if old != new:
@@ -241,7 +249,7 @@ class Project:
                                         'identity_changes': self.identity_changes(key, old, new)})
                 handlers = self.handlers()
                 token = secrets.token_hex(16)
-                self.prepared[token] = (self.revision, before, after)
+                self.prepared[token] = (self.revision, history_before, after, created_handler)
                 # Bound previews from abandoned tabs.
                 if len(self.prepared) > 32:
                     self.prepared.pop(next(iter(self.prepared)))
@@ -255,9 +263,15 @@ class Project:
     def apply(self, token, revision):
         with self.mutex:
             self.check_revision(revision)
-            base, before, after = self.prepared[token]
+            base, before, after, created_handler = self.prepared[token]
             if base != self.revision:
                 raise Conflict('The prepared operation is stale')
+            if created_handler:
+                doc = self.documents[created_handler]
+                if self.resolve(doc.path).exists():
+                    raise Conflict('The handler already exists; validate again to add any missing callbacks')
+                doc.baseline = None
+                doc.created = True
             self.history.append((before, after))
             self.history = self.history[-100:]
             self.redo_history.clear()
@@ -324,10 +338,73 @@ class Project:
             from .subsystems import execute
             execute(self, command)
         elif action == 'source':
+            doc = self.document(command['file'])
             text = command['text']
             if len(text.encode()) > self.max_document_bytes:
                 raise ValueError('Source exceeds the document limit')
-            self.document(command['file']).text = text
+            doc.text = text
+        elif action == 'create_python_handler':
+            from ose.modeling.activation import component_inputs
+            from .handler_callbacks import callback_stub_sources
+            from .subsystems import handler_path
+
+            deployment = command['deployment']
+            if deployment not in self.deployments:
+                raise ValueError('Choose a deployment for this model')
+            model_components = json.loads(self.document(self.model).text)['components']
+            executions = loads(self.document(deployment).text)['components']
+            name = command['component']
+            container = executions[name].get('container', {})
+            path = handler_path(self, self.model, deployment, container.get('handler'))
+            if container.get('language') != 'python' or path is None or path.suffix != '.py':
+                raise ValueError('Choose a component with a configured Python handler path')
+            if path.exists():
+                raise Conflict('The handler already exists; validate again to add any missing callbacks')
+            key = self.key(path)
+            known = self.documents.get(key)
+            if known and (known.role != 'handler' or known.deleted or (known.active and known.dirty)):
+                raise Conflict('The editor already has changes for this path')
+            callbacks = []
+            for component, execution in executions.items():
+                other = execution.get('container', {})
+                if other.get('language') != 'python' or component not in model_components:
+                    continue
+                try:
+                    other_path = handler_path(self, self.model, deployment, other.get('handler'))
+                except ValueError:
+                    continue
+                if other_path == path:
+                    callbacks.extend('on_' + port for port, desc in component_inputs(model_components[component]).items()
+                                     if desc.mode == 'push')
+            text, _ = callback_stub_sources('', 'python', callbacks, name)
+            if len(text.encode()) > self.max_document_bytes:
+                raise ValueError('Source exceeds the document limit')
+            self.load(path, 'handler', create=True, text=text)
+            self.documents[key].text = text
+            return key
+        elif action == 'stub_callbacks':
+            from .handler_callbacks import HANDLER_SUFFIXES, callback_stub_sources
+            doc = self.document(command['file'])
+            language = command.get('language')
+            if not isinstance(language, str) or HANDLER_SUFFIXES.get(language) != doc.path.suffix.lower():
+                raise ValueError('Choose a supported handler file')
+            spec = self.document(self.key(self.resolve(doc.path.with_suffix('.ads')))) if language == 'ada' else None
+            documents = [doc, spec] if spec is not None else [doc]
+            for source in documents:
+                if source.role != 'handler':
+                    raise ValueError('Choose editable handler source files')
+                disk = None
+                if source.path.is_file():
+                    with source.path.open('rb') as stream:
+                        disk = stream.read(self.max_document_bytes + 1)
+                if disk != source.baseline:
+                    raise Conflict('The handler changed on disk; reopen the project before adding callbacks')
+            body, declaration = callback_stub_sources(doc.text, language, command.get('callbacks'), command.get('component'),
+                                                      command.get('identity'), spec.text if spec else None)
+            for source, text in zip(documents, (body, declaration)):
+                if len(text.encode()) > self.max_document_bytes:
+                    raise ValueError('Source exceeds the document limit')
+                source.text = text
         elif action in ('set', 'delete', 'rename_key'):
             doc = self.document(command['file'])
             parsed = doc.parsed()

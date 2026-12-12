@@ -1,5 +1,5 @@
 import { receptionFor } from './reception'
-import { activationLinks, inputKind, inputMode, inputLabel } from './execution'
+import { activationBadges, activationLinks, inputKind, inputMode, inputLabel } from './execution'
 
 const portEndpoint = (name: string, port: string) => name + (name.includes('.') ? ':' : '.') + port
 
@@ -41,7 +41,8 @@ export function topology(model: any, workspace: any, labels = true, linkStyle: L
   const portData = (name: string, direction: string, port: string, desc: any, label = port) => ({
     name: label, port, component: name, endpoint: portEndpoint(name, port), root: desc.root,
     publicAliases: desc.publicAliases || [], kind: inputKind(desc), mode: inputMode(desc), description: desc,
-    label: inputLabel(desc), connectable: direction !== 'inputs' || inputKind(desc) !== 'timer',
+    label: inputLabel(desc), badges: direction === 'inputs' ? activationBadges(desc) : [],
+    connectable: direction !== 'inputs' || inputKind(desc) !== 'timer',
     ...(direction === 'inputs' && inputKind(desc) !== 'timer' ? { reception: receptionFor(model, portEndpoint(name, port)) } : {}),
   })
   for (const [name, raw] of Object.entries(components)) {
@@ -50,7 +51,7 @@ export function topology(model: any, workspace: any, labels = true, linkStyle: L
     if (collapsed.has(name)) continue
     const ports = (direction: string) => Object.entries(component[direction] || {}).map(([port, desc]) => portData(name, direction, port, desc))
     nodes.push({ id, type: 'component', position: workspace?.positions?.[name] || { x: nodes.length % 4 * 440, y: Math.floor(nodes.length / 4) * 400 },
-      data: { name, kind, subsystem: !!component._subsystem, definition: component._subsystem, scope: component._scope || [], localName: component._localName || name, model: component._model, showActivations,
+      data: { name, kind, subsystem: !!component._subsystem, definition: component._subsystem, scope: component._scope || [], localName: component._localName || name, model: component._model, handler: component._handler, showActivations,
         activations: kind === 'component' ? activationLinks(component) : [], inputs: ports('inputs'), outputs: ports('outputs') } })
   }
   // A collapsed group exposes crossing connections and free ports, while

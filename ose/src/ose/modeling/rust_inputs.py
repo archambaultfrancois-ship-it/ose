@@ -68,9 +68,12 @@ def context_methods(node, types):
 
 
 def runtime(name, node, types, lines):
+    activating = {port: desc for port, desc in node["inputs"].items() if desc.get("mode", "push") != "pull"}
+    for port, desc in activating.items():
+        typ = "()" if desc.get("kind") == "timer" else type_name(types, desc)
+        lines += ["#[allow(non_camel_case_types)]", f"pub type Input_{port} = InputReference<{typ}>;"]
     lines += ["pub trait Callbacks {", "    fn on_start(&mut self, _ctx: &mut Context) -> Result { Ok(()) }",
               "    fn on_stop(&mut self, _ctx: &mut Context) -> Result { Ok(()) }"]
-    activating = {port: desc for port, desc in node["inputs"].items() if desc.get("mode", "push") != "pull"}
     for port, desc in activating.items():
         typ = "()" if desc.get("kind") == "timer" else type_name(types, desc)
         lines += [f"    fn on_{port}(&mut self, _ctx: &mut Context, _input: &InputReference<{typ}>) -> Result {{",

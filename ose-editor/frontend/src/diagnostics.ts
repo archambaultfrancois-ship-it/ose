@@ -1,6 +1,8 @@
 import type { NavigationTarget } from './navigation'
 
-export type Diagnostic = { severity?: string; origin?: string; message: string; file?: string; path?: string[]; line?: number; column?: number; revision?: string }
+export type Diagnostic = { severity?: string; origin?: string; message: string; file?: string; path?: string[]; line?: number; column?: number; revision?: string;
+  callback_stub?: { language: string; callbacks: string[]; component: string; identity?: string | null };
+  handler_creation?: { model: string; deployment: string; component: string } }
 export type DiagnosticFix = { label: string; detail: string; command: Record<string, any> }
 export type DiagnosticGuide = { explanation: string; targets: (NavigationTarget & { label: string })[]; fixes: DiagnosticFix[] }
 
@@ -23,6 +25,23 @@ export function guideDiagnostic(project: any, diagnostic: Diagnostic): Diagnosti
     guide.targets.push({ file, path: [], label: 'Source file' }); return guide
   }
   if (diagnostic.origin === 'syntax') { fallback(); return guide }
+  if (doc.role === 'deployment' && !doc.stale && diagnostic.handler_creation) {
+    guide.explanation = 'Preview creating the Python handler at the configured path.'
+    guide.fixes.push({ label: 'Create handler',
+      detail: 'The file includes temporary callbacks that log a warning and let execution continue.',
+      command: { action: 'create_python_handler', ...diagnostic.handler_creation } })
+    fallback()
+    return guide
+  }
+  const stub = diagnostic.callback_stub
+  if (doc.role === 'handler' && !doc.stale && stub?.callbacks.length) {
+    guide.explanation = 'Preview adding a temporary implementation to the handler.'
+    guide.fixes.push({ label: stub.callbacks.length === 1 ? 'Add temporary callback' : 'Add temporary callbacks',
+      detail: 'The generated callback logs a warning and lets execution continue.',
+      command: { action: 'stub_callbacks', file, ...stub } })
+    fallback()
+    return guide
+  }
   const model = file === project.model ? doc.value : null
   const components = model?.components || {}, subscriptions = Array.isArray(model?.subscriptions) ? model.subscriptions : []
   const message = diagnostic.message

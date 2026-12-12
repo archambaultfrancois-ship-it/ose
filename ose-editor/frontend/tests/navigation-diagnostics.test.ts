@@ -80,6 +80,36 @@ it('previews a proposed correction without applying it and disables it while sou
   expect(wrapper.findAll('button').find(button => button.text().startsWith('Preview:'))!.attributes()).toHaveProperty('disabled')
 })
 
+it('offers a temporary Python implementation from a missing callback warning', async () => {
+  const pinia = createPinia(); setActivePinia(pinia)
+  const store = useProject(), file = 'components/handler.py'
+  const state = project()
+  state.documents[file] = { id: file, role: 'handler', format: 'text' }
+  store.project = state
+  const command = vi.spyOn(store, 'command').mockResolvedValue(undefined)
+  wrapper = mount(DiagnosticsView, { props: { diagnostics: [{ file, severity: 'warning', revision: 'r1',
+    message: 'Could not find on_clock', callback_stub: { language: 'python', callbacks: ['on_clock'], component: 'compute' } }] },
+    global: { plugins: [pinia, [PrimeVue, { unstyled: true }]] } })
+  expect(wrapper.text()).toContain('logs a warning and lets execution continue')
+  await wrapper.findAll('button').find(button => button.text() === 'Preview: Add temporary callback')!.trigger('click')
+  expect(command).toHaveBeenCalledExactlyOnceWith({ action: 'stub_callbacks', file, language: 'python', callbacks: ['on_clock'], component: 'compute' })
+})
+
+it('previews creating a missing Python handler from the deployment warning', async () => {
+  const pinia = createPinia(); setActivePinia(pinia)
+  const store = useProject(), file = 'deployment.json'
+  const state = project()
+  state.documents[file] = { id: file, role: 'deployment', format: 'json' }
+  store.project = state
+  const command = vi.spyOn(store, 'command').mockResolvedValue(undefined)
+  wrapper = mount(DiagnosticsView, { props: { diagnostics: [{ file, severity: 'warning', revision: 'r1',
+    message: 'Handler source is unavailable', handler_creation: { model: 'model.json', deployment: file, component: 'compute' } }] },
+    global: { plugins: [pinia, [PrimeVue, { unstyled: true }]] } })
+  await wrapper.findAll('button').find(button => button.text() === 'Preview: Create handler')!.trigger('click')
+  expect(command).toHaveBeenCalledExactlyOnceWith({ action: 'create_python_handler', model: 'model.json',
+    deployment: file, component: 'compute' })
+})
+
 it('supports keyboard palette navigation and routes port and source targets through the application', async () => {
   const pinia = createPinia(); setActivePinia(pinia)
   const store = useProject(); store.project = project()

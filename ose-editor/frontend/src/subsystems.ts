@@ -64,16 +64,17 @@ export function subsystemGraph(project: any, expanded: string[] = []): any {
     }
     return endpoint(name, port)
   }
-  function visit(file: string, scope: string[], seen: Set<string>) {
+  function visit(file: string, deployment: string | undefined, scope: string[], seen: Set<string>) {
     const model = graphModel({ ...project, model: file })
     if (!model) return
+    const profile = deployment && project.model_contexts?.[file]?.profiles?.[deployment]
     for (const [local, raw] of Object.entries(model.components || {}) as any) {
       const name = qualify(scope, local), entry = raw._subsystem
       if (entry && opened.has(name) && !entry.unresolved && !seen.has(entry.definition)) {
         interfaces.push({ file, scope, name, entry })
-        visit(entry.model, [...scope, local], new Set(seen).add(entry.definition))
+        visit(entry.model, profile?.subsystems?.[local], [...scope, local], new Set(seen).add(entry.definition))
       } else {
-        components[name] = { ...raw, _scope: scope, _localName: local, _model: file }
+        components[name] = { ...raw, _scope: scope, _localName: local, _model: file, _handler: profile?.handlers?.[local] }
       }
     }
     for (const [name, desc] of Object.entries(model.external_topics || {}) as [string, any][]) external[scope.length ? scope.join('.') + '/' + name : name] = { ...desc, _model: file, _localName: name }
@@ -84,7 +85,7 @@ export function subsystemGraph(project: any, expanded: string[] = []): any {
         to: resolvePort(file, scope, sub.to, 'inputs'), _model: file, _index: index })
     }
   }
-  visit(project.model, [], new Set())
+  visit(project.model, project.selected_deployment, [], new Set())
   for (const { file, scope, name, entry } of interfaces) {
     const local = name.split('.').at(-1)!
     for (const direction of ['inputs', 'outputs']) {

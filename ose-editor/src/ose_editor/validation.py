@@ -15,7 +15,98 @@ import time
 
 from .json_source import JsonSource, dump, loads, web
 from .diagnostics import source_diagnostic
+from .handler_callbacks import HANDLER_SUFFIXES, callback_name, callback_stub_sources, inspect_handler
+from .subsystems import handler_path
+from ose.modeling.activation import component_inputs
 from ose.names import split_endpoint
+
+
+def handler_warnings(project, revision, model, selected, composition):
+    components = model.get('components')
+    if not isinstance(components, dict) or type(model.get('version')) is not int or model['version'] != 2 or not selected:
+        return []
+    deployments, sources = {}, {}
+    warnings = []
+    for name, component in components.items():
+        source = composition.get(name)
+        model_key = project.key(Path(source['model'])) if source else project.root_model
+        deployment_key = project.key(Path(source['deployment'])) if source else selected
+        local = source['name'] if source else name
+        qualified = '.'.join(source['path']) if source else name
+        if deployment_key not in deployments:
+            try:
+                data = loads(project.document(deployment_key).text)
+                entries = data.get('components') if isinstance(data, dict) else None
+                deployments[deployment_key] = entries if isinstance(entries, dict) else {}
+            except ValueError:
+                deployments[deployment_key] = {}
+        execution = deployments[deployment_key].get(local)
+        if not isinstance(execution, dict):
+            continue
+        container = execution.get('container')
+        handler = container.get('handler') if isinstance(container, dict) else None
+        defined = isinstance(handler, str) and bool(handler.strip())
+        path, available, callbacks, missing_python_file = None, False, None, False
+        language = container.get('language') if defined else None
+        if defined:
+            try:
+                path = handler_path(project, model_key, deployment_key, handler)
+                if path is not None:
+                    key = path, language if isinstance(language, str) else None
+                    if key not in sources:
+                        sources[key] = inspect_handler(project, *key)
+                    available, callbacks = sources[key]
+                    if available and callbacks is None:
+                        continue
+                    missing_python_file = language == 'python' and path.suffix == '.py' and not available and not path.exists()
+            except (OSError, ValueError):
+                pass
+        try:
+            inputs = component_inputs(json.loads(dump(component)))
+        except (ValueError, KeyError, TypeError):
+            continue
+        activations = [(port, 'timer' if desc.kind == 'timer' else 'callback')
+                       for port, desc in inputs.items() if desc.mode == 'push']
+        if not activations:
+            continue
+        if available:
+            missing, stub_names = [], []
+            for port, kind in activations:
+                callback = 'on_' + port
+                symbol = callback.lower() if language == 'ada' else callback
+                if symbol not in callbacks:
+                    missing.append(f'{callback} ({kind})')
+                    if callback_name(callback):
+                        stub_names.append(callback)
+            if missing:
+                file = project.key(path)
+                doc = project.documents.get(file)
+                location = {'file': file} if doc and doc.active else {
+                    'file': deployment_key, 'path': ['components', local, 'container', 'handler']}
+                if stub_names and doc and doc.active and doc.role == 'handler' and HANDLER_SUFFIXES.get(language) == path.suffix.lower():
+                    identity = container.get('class') if language == 'java' else container.get('unit')
+                    try:
+                        spec = project.document(project.key(project.resolve(path.with_suffix('.ads')))) if language == 'ada' else None
+                        callback_stub_sources(doc.text, language, stub_names, name, identity, spec.text if spec else None)
+                    except (ValueError, OSError):
+                        pass
+                    else:
+                        location['callback_stub'] = dict(language=language, callbacks=stub_names,
+                                                         component=name, identity=identity)
+                warnings.append(dict(severity='warning', origin='OSE', revision=revision, **location,
+                                     message=f'{qualified}: Could not find {", ".join(missing)} in {file}.'))
+            continue
+        pointer = ['components', local]
+        if defined:
+            pointer += ['container', 'handler']
+        detail = f'Handler source {handler!r} is unavailable' if defined else 'No handler source is defined'
+        labels = ', '.join(f'{port} ({kind})' for port, kind in activations)
+        warning = dict(severity='warning', origin='OSE', revision=revision, file=deployment_key, path=pointer,
+                       message=f'{qualified}: {detail} for {labels}.')
+        if missing_python_file and all(callback_name('on_' + port) for port, _ in activations):
+            warning['handler_creation'] = dict(model=model_key, deployment=deployment_key, component=local)
+        warnings.append(warning)
+    return warnings
 
 
 class Validator:
@@ -52,6 +143,7 @@ class Validator:
             except ValueError:
                 model = None  # The immutable job reports the source syntax error.
             selected = deployment or self.project.selected_deployment
+            warning_model = model
             if isinstance(model, dict) and model.get('subsystems'):
                 from .subsystems import flatten, schema_token
                 try:
@@ -67,8 +159,12 @@ class Validator:
                     snapshot['documents'][self.project.model] = dump(flat)
                     snapshot['documents'][selected] = dump(execution)
                     snapshot['composition'] = metadata
+                    warning_model = flat
                 except (ValueError, OSError, KeyError, TypeError) as error:
                     snapshot['composition_error'] = str(error)
+            if not schema and isinstance(warning_model, dict):
+                snapshot['handler_warnings'] = handler_warnings(self.project, revision, warning_model, selected,
+                                                                snapshot.get('composition', {}).get('components', {}))
         for job in list(self.jobs.values()):
             if job['status'] in ('queued', 'running'):
                 self.cancel(job['id'])
@@ -250,8 +346,7 @@ class Validator:
                     for name, component in data.root.value.get('components', {}).items():
                         handler = component.get('container', {}).get('handler')
                         if handler and Path(handler).is_absolute():
-                            # Validation never reads or executes handlers. Keep their
-                            # basename/extension and root containment checks intact.
+                            # The OSE CLI checks handler paths without loading code.
                             mapped = staged(self.project.resolve(handler))
                             text = JsonSource(text).set(['components', name, 'container', 'handler'], json.dumps(str(mapped)))
                     deployment_path = staged(paths[deployment_key])
@@ -264,6 +359,7 @@ class Validator:
                 with self.project.mutex, self.guard:
                     if job['status'] != 'cancelled':
                         job['status'] = 'passed'
+                        job['diagnostics'] = snapshot.get('handler_warnings', [])
                         if job['revision'] == self.project.revision:
                             self.project.last_validation = deepcopy(job)
         except (ValueError, OSError, KeyError, TypeError) as error:
@@ -281,7 +377,7 @@ class Validator:
                         message = message.replace(name, '.'.join(source['path']))
                 file = job.get('deployment') if 'deployment' in message.lower() and job.get('deployment') else active_file
                 diagnostic = source_diagnostic(ValueError(message), file, snapshot['documents'].get(file, ''), 'SDL/OSE', job['revision'])
-                self.update(job, status='failed', diagnostics=[diagnostic])
+                self.update(job, status='failed', diagnostics=[diagnostic, *snapshot.get('handler_warnings', [])])
         finally:
             self.update(job, duration_ms=round((time.time() - job['started']) * 1000), stale=job['revision'] != self.project.revision)
             with self.project.mutex:

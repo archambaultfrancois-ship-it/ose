@@ -5,7 +5,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import PrimeVue from 'primevue/config'
 import { EditorView } from '@codemirror/view'
 import { foldEffect, foldedRanges } from '@codemirror/language'
-import { jsonItemStart } from '../src/source-location'
+import { jsonItemStart, sourcePosition } from '../src/source-location'
 import SourceEditor from '../src/components/SourceEditor.vue'
 import App from '../src/App.vue'
 import { useProject } from '../src/store'
@@ -51,6 +51,19 @@ async function editor(text = source) {
 }
 
 describe('source editor navigation', () => {
+  it.each([
+    ['handler.py', 'async def on_clock(ctx, ref):\n    pass'],
+    ['handler.rs', '    fn on_clock(&mut self, ctx: &mut Context) -> Result {'],
+    ['handler.java', '    @Override public void on_clock(Context ctx) throws Exception {'],
+    ['handler.adb', '   overriding procedure On_CLOCK\n     (Ctx : in out Context) is'],
+    ['handler.c', 'static int tick(OseContext *ctx) {\n}\nCallbacks hooks = { .on_clock = tick };'],
+  ])('locates the callback declaration in the current draft of %s', (file, declaration) => {
+    const prefix = 'comment\n\n'
+    const text = prefix + declaration
+    const target = { file, callback: 'on_clock', path: [], request: 1 }
+    expect(sourcePosition(text, '', 'text', target, null)).toEqual({ position: prefix.length })
+    expect(sourcePosition('', '', 'text', target, null)).toEqual({ position: 0, notice: expect.stringContaining('on_clock') })
+  })
   it('focuses the item line on load and navigates again without reloading or changing the draft', async () => {
     const { view, api, store } = await editor()
     expect(view.state.doc.lineAt(view.state.selection.main.head).number).toBe(4)
@@ -91,5 +104,21 @@ describe('source editor navigation', () => {
     store.select('model.json', ['components', 'node'])
     await wrapper.get('button[title="Show source"]').trigger('click')
     expect(wrapper.findComponent(SourceEditor).props('target')).toEqual({ file: 'model.json', path: ['components', 'node'], request: 2 })
+  })
+  it('switches from the graph to the handler source at the requested callback', async () => {
+    const pinia = createPinia(); setActivePinia(pinia)
+    const store = useProject(), file = 'components/handler.py'
+    store.project = { name: 'Example', revision: 'one', model: 'model.json', deployments: [],
+      documents: { 'model.json': { id: 'model.json', role: 'model', format: 'json', value: {} },
+        [file]: { id: file, role: 'handler', format: 'text' } }, workspace: { groups: {}, positions: {}, pinned: [] } }
+    store.selection = { file: 'model.json', path: [] }
+    vi.spyOn(store, 'api').mockResolvedValue({ text: '# Handler\n\ndef on_clock(ctx, ref):\n    pass\n' })
+    wrapper = mount(App, { attachTo: document.body, global: { plugins: [pinia, [PrimeVue, { unstyled: true }]],
+      stubs: { GraphView: true } } })
+    wrapper.getComponent({ name: 'GraphView' }).vm.$emit('open-handler', { file, callback: 'on_clock' })
+    await flushPromises()
+    const view = EditorView.findFromDOM(wrapper.get('.cm-editor').element as HTMLElement)!
+    expect(store.selection?.file).toBe(file)
+    expect(view.state.doc.lineAt(view.state.selection.main.head).number).toBe(3)
   })
 })

@@ -68,10 +68,10 @@ describe('connection guidance', () => {
 
 let wrapper: VueWrapper | undefined
 afterEach(() => { wrapper?.unmount(); wrapper = undefined; vi.restoreAllMocks(); vi.unstubAllGlobals() })
-async function graph() {
+async function graph(state = project()) {
   const pinia = createPinia(); setActivePinia(pinia)
   vi.stubGlobal('Worker', class { onmessage: any; postMessage() {} terminate() {} })
-  const store = useProject(); store.project = project(); store.selection = { file: 'model.json', path: [] }
+  const store = useProject(); store.project = state; store.selection = { file: 'model.json', path: [] }
   const command = vi.spyOn(store, 'command').mockResolvedValue({ id: 'preview' })
   wrapper = mount(GraphView, { attachTo: document.body, global: { plugins: [pinia, [PrimeVue, { unstyled: true }]] } })
   await flushPromises()
@@ -79,6 +79,29 @@ async function graph() {
 }
 
 describe('assisted graph connections', () => {
+  it('distinguishes configured activations and opens the handler or callback from the node', async () => {
+    const file = 'components/compute/handler.py'
+    const model = 'model.json', deployment = 'deployment.json'
+    const state = { ...project(), selected_deployment: deployment,
+      model_contexts: { [model]: { profiles: { [deployment]: { handlers: { compute: file } } } } } }
+    Object.assign(state.documents[model].value.components.compute.inputs, {
+      input: { root: 'Reading', timeout: 2 },
+      clock: { kind: 'timer', timer: { mode: 'periodic', delay: 0.5 } },
+      cached: { mode: 'pull', root: 'Reading' },
+    })
+    await graph(state)
+    const node = wrapper!.get('[data-id="component:compute"]')
+    expect(node.get('[data-kind="pull"]').text()).toBe('Pull · passive')
+    expect(node.get('[data-kind="timeout"]').text()).toContain('Timeout · 2 s')
+    expect(node.get('[data-kind="timer"]').text()).toContain('Timer · Every 0.5 s')
+    expect(node.find('[data-handleid="compute.clock"]').exists()).toBe(false)
+    await node.get('button[aria-label="Open handler for compute"]').trigger('click')
+    await node.get('button[data-kind=callback]').trigger('click')
+    await node.get('button[data-kind=timeout]').trigger('click')
+    await node.get('button[data-kind=timer]').trigger('click')
+    expect(wrapper!.emitted('open-handler')).toEqual([[{ file }], [{ file, callback: 'on_input' }],
+      [{ file, callback: 'on_input' }], [{ file, callback: 'on_clock' }]])
+  })
   it.each([
     ['source', 'ambient.topic', { from_topic: 'ambient.topic' }],
     ['target', 'source.feedback', { to: 'source.feedback' }],

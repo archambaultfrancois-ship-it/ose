@@ -36,7 +36,25 @@ export function jsonItemStart(text: string, path: string[]): number | null {
   return start
 }
 
-export type SourceTarget = { file: string; path: string[]; request: number; sdl?: string; line?: number; column?: number }
+export type HandlerTarget = { file: string; callback?: string }
+export type SourceTarget = HandlerTarget & { path: string[]; request: number; sdl?: string; line?: number; column?: number }
+
+function callbackStart(text: string, file: string, callback: string): number | undefined {
+  if (!/^on_\w+$/.test(callback)) return
+  const declaration = (prefix: string, name: string, suffix = '\\s*\\(', flags = 'm') =>
+    new RegExp('^[\\t ]*' + prefix + name + suffix, flags).exec(text)?.index
+  switch (file.split('.').at(-1)?.toLowerCase()) {
+    case 'py': return declaration('(?:async[\\t ]+)?def[\\t ]+', callback)
+    case 'rs': return declaration('fn[\\t ]+', callback)
+    case 'java': return declaration('(?:@Override[\\t ]+)?public[\\t ]+void[\\t ]+', callback)
+    case 'adb':
+    case 'ads': return declaration('(?:overriding\\s+)?procedure\\s+', callback, '\\s*\\(', 'im')
+    case 'c': {
+      const registered = new RegExp('\\.' + callback + '\\s*=\\s*&?\\s*(\\w+)').exec(text)?.[1]
+      return declaration('(?!return\\b)(?:[A-Za-z_]\\w*[\\t *]+)+', registered || callback, '\\s*\\([^;{}]*\\)\\s*\\{')
+    }
+  }
+}
 
 /** Convert Python/code-point offsets into CodeMirror UTF-16 positions. */
 export function codePointOffset(text: string, offset: number): number | null {
@@ -50,6 +68,11 @@ export function codePointOffset(text: string, offset: number): number | null {
 }
 
 export function sourcePosition(text: string, baseline: string, format: string, target: SourceTarget, projection: any): { position: number | null; notice?: string } {
+  if (format === 'text' && target.callback) {
+    const position = callbackStart(text, target.file, target.callback)
+    return position === undefined ? { position: 0, notice: 'Could not locate ' + target.callback + ' in this handler.' } : { position }
+  }
+  if (format === 'text' && !target.line && !target.path.length && !target.sdl) return { position: 0 }
   if (format === 'json' && !target.line && !target.sdl) {
     const position = jsonItemStart(text, target.path)
     return { position, notice: position === null ? 'The selected path is absent from this source draft.' : undefined }

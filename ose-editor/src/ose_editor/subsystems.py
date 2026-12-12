@@ -29,6 +29,14 @@ def read(project, path, *, version=1, saved=False):
     return value
 
 
+def handler_path(project, model_key, deployment_key, handler):
+    if not isinstance(handler, str) or not handler.strip() or handler.startswith(('{build}', '{generated}', '{sdl_root}')):
+        return None
+    base = project.document(model_key).path.parent
+    folder = project.document(deployment_key).path.parent
+    return project.resolve(folder / handler.replace('{project}', str(base)))
+
+
 def discover(project):
     project.discovery_errors, project.schema_inputs, project.schema_contexts = [], {}, {}
     project.model_contexts, project.subsystem_definitions = {}, {}
@@ -37,7 +45,7 @@ def discover(project):
     def error(key, exception):
         project.discovery_errors.append(dict(severity='error', origin='composition', file=key, message=str(exception)))
 
-    def load(path, role):
+    def register(path, role):
         nonlocal total
         checked = project.resolve(path)
         key = project.load(checked, role)
@@ -46,7 +54,45 @@ def discover(project):
             total += len(project.document(key).text.encode())
             if len(visited) > 1024 or total > 64 * 1024 * 1024:
                 raise ValueError('composition exceeds 1024 documents or 64 MiB')
+        return key
+
+    def load(path, role):
+        key = register(path, role)
         return key, loads(project.document(key).text)
+
+    def handlers(model_key, deployment_key, deployment):
+        sources = {}
+        components = deployment.get('components') if isinstance(deployment, dict) else None
+        if not isinstance(components, dict):
+            return sources
+
+        def register_handler(path):
+            key = project.key(path)
+            known = project.documents.get(key)
+            if known is not None and (known.deleted or known.role != 'handler'):
+                return None
+            if key not in visited:
+                size = len(known.text.encode()) if known is not None else path.stat().st_size
+                if len(visited) >= 1024 or total + size > 64 * 1024 * 1024:
+                    return None
+            if (known is not None and known.active) or path.is_file():
+                return register(path, 'handler')
+
+        for component, execution in components.items():
+            container = execution.get('container') if isinstance(execution, dict) else None
+            handler = container.get('handler') if isinstance(container, dict) else None
+            try:
+                path = handler_path(project, model_key, deployment_key, handler)
+                if path is None:
+                    continue
+                key = register_handler(path)
+                if key is not None:
+                    sources[component] = key
+                    if container.get('language') == 'ada':
+                        register_handler(project.resolve(path.with_suffix('.ads')))
+            except (OSError, ValueError):
+                continue
+        return sources
 
     def schemas(key, model):
         if key in project.schema_contexts:
@@ -92,11 +138,12 @@ def discover(project):
         model = loads(project.document(model_key).text)
         if not isinstance(model, dict):
             return
-        context = project.model_contexts.setdefault(model_key, dict(deployments=[], definitions=[]))
+        context = project.model_contexts.setdefault(model_key, dict(deployments=[], definitions=[], profiles={}))
         if deployment_key and deployment_key not in context['deployments']:
             context['deployments'].append(deployment_key)
         schemas(model_key, model)
         deployment = loads(project.document(deployment_key).text) if deployment_key else {}
+        profile = context['profiles'].setdefault(deployment_key, {'subsystems': {}}) if deployment_key else {'subsystems': {}}
         for name, instance in model.get('subsystems', {}).items():
             try:
                 path = project.resolve(project.document(model_key).path.parent / instance['source'])
@@ -110,6 +157,7 @@ def discover(project):
                 project.subsystem_definitions[manifest_key] = dict(model=child_model, deployment=default_dep)
                 override = deployment.get('subsystems', {}).get(name, {})
                 child_dep = load(project.document(deployment_key).path.parent / override['source'], 'deployment')[0] if 'source' in override else default_dep
+                profile['subsystems'][name] = child_dep
                 scope(child_model, child_dep, (*stack, path))
                 if child_dep != default_dep:
                     scope(child_model, default_dep, (*stack, path))
@@ -148,6 +196,13 @@ def discover(project):
                 error(model_key, exception)
         if not progressed:
             break
+    for model_key, context in project.model_contexts.items():
+        for deployment_key, profile in context['profiles'].items():
+            try:
+                deployment = loads(project.document(deployment_key).text)
+            except ValueError:
+                continue
+            profile['handlers'] = handlers(model_key, deployment_key, deployment)
 
 
 def flatten(project, model_key=None, deployment_key=None, model=None):
