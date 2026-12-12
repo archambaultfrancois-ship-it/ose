@@ -7,6 +7,12 @@
       "value": {
         "value": 25
       }
+    },
+    {
+      "trigger": {"input": "in", "value": {"value": 25}},
+      "response": {"output": "out"},
+      "within": 0.05,
+      "correlate": {"value": "value"}
     }
   ]
 }
