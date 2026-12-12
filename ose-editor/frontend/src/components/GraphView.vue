@@ -9,6 +9,7 @@ import InputText from 'primevue/inputtext'
 import Select from 'primevue/select'
 import ComponentNode from './ComponentNode.vue'
 import ComponentEditor from './ComponentEditor.vue'
+import InsertComponent from './InsertComponent.vue'
 import SubsystemTools from './SubsystemTools.vue'
 import { graphModel } from '../subsystems'
 import { useProject } from '../store'
@@ -21,6 +22,8 @@ const linkStyle = ref<LinkStyle>('default')
 const showActivations = ref(false)
 const linkStyles = [{ label: 'Curved', value: 'default' }, { label: 'Straight', value: 'straight' }, { label: 'Right-angle', value: 'smoothstep' }]
 const model = computed(() => graphModel(store.project))
+const selectedSubscription = computed(() => store.selection?.path?.[0] === 'subscriptions' && store.selection.file === store.project.model
+  ? model.value?.subscriptions?.[Number(store.selection.path[1])] : null)
 const drag = ref<{ endpoint: string; type: string; external: boolean } | null>(null)
 const connectionFeedback = ref(''), assistant = ref(false), sourceKey = ref(''), target = ref(''), subscriptionId = ref('')
 const sourceSelect = ref<HTMLSelectElement>(), idInput = ref<HTMLInputElement>()
@@ -202,6 +205,7 @@ onBeforeUnmount(() => worker.terminate())
         <label>Link style<Select v-model="linkStyle" :options="linkStyles" option-label="label" option-value="value" aria-label="Link style" /></label>
       </div></details>
     </div>
+    <InsertComponent v-if="selectedSubscription && model.version === 2 && !assistant" :key="store.project.model + ':' + selectedSubscription.id" :model="model" :subscription="selectedSubscription" />
     <form v-if="assistant" class="connection-assistant" aria-label="Connect ports" @submit.prevent="previewConnection" @keydown.esc.stop="closeAssistant">
       <label>Publisher<select ref="sourceSelect" v-model="sourceKey" aria-label="Connection publisher"><option value="" disabled>Choose an output</option><option v-for="source in sourceOptions" :key="source.key" :value="source.key">{{ source.endpoint }}{{ source.external ? ' (external topic)' : '' }}</option></select></label>
       <label>Destination input<select v-model="target" aria-label="Connection destination" aria-describedby="connection-assessment"><option value="" disabled>Choose an input</option><option v-for="option in targetOptions" :key="option.endpoint" :value="option.endpoint">{{ option.endpoint }}{{ option.assessment ? ' — ' + statusLabel[option.assessment.status] : '' }}</option></select></label>

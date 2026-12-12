@@ -79,6 +79,27 @@ async function graph() {
 }
 
 describe('assisted graph connections', () => {
+  it('checks both legs before previewing insertion on the selected link', async () => {
+    const { store, command } = await graph()
+    const model = store.project.documents['model.json'].value
+    model.components.filter = { inputs: { input: { root: 'Reading' } }, outputs: { out: { root: 'Reading' } } }
+    store.select('model.json', ['subscriptions', '0'])
+    await flushPromises()
+    await wrapper!.findAll('button').find(button => button.text() === 'Insert component')!.trigger('click')
+    const form = wrapper!.get('form[aria-label="Insert component on subscription"]')
+    expect(form.text()).toContain('source.out → filter.input')
+    expect(form.text()).toContain('filter.out → compute.input')
+    const validation = vi.spyOn(store, 'validate').mockResolvedValue(undefined)
+    await form.trigger('submit')
+    expect(validation).toHaveBeenCalledOnce()
+    expect(command).not.toHaveBeenCalled()
+    store.project.validation = { revision: 'r1', connection_contracts: [report(), { ...report(), consumer_schema: 'schemas' }] }
+    await flushPromises()
+    expect(form.text()).toContain('Preview insertion')
+    await form.trigger('submit')
+    expect(command).toHaveBeenCalledWith({ action: 'insert_component', subscription: 'existing',
+      component: 'filter', input: 'input', output: 'out', name: 'existing_in' })
+  })
   it('marks drag destinations and explains rejected ports without creating commands', async () => {
     const { flow, command, store } = await graph()
     store.project.validation = { revision: 'r1', connection_contracts: [report()] }
