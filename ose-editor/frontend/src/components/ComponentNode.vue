@@ -2,8 +2,9 @@
 import { computed, useId } from 'vue'
 import { Handle, Position } from '@vue-flow/core'
 import { statusLabel } from '../connections'
+import type { PortDirection } from '../subsystems'
 const props = defineProps<{ data: any; selected?: boolean }>()
-const emit = defineEmits<{ 'port-hover': [message: string]; 'input-select': [component: string, port: string]; 'edit-component': [component: string]; 'open-subsystem': [name: string] }>()
+const emit = defineEmits<{ 'port-hover': [message: string]; 'input-select': [component: string, port: string]; 'edit-component': [component: string]; 'open-subsystem': [name: string]; 'public-port-select': [endpoint: string, direction: PortDirection] }>()
 const marker = useId()
 const component = computed(() => props.data.kind === 'component')
 const rows = computed(() => Math.max(props.data.inputs.length, props.data.outputs.length, 1))
@@ -44,10 +45,14 @@ function inspect(port: any) { emit('input-select', port.component, port.port) }
     <div v-else class="node-ports">
       <div v-for="port in data.inputs" :key="'i' + port.endpoint" class="node-port input" :data-connection-status="port.assistance?.status" :title="port.assistance?.message" @pointerenter="port.assistance && emit('port-hover', port.endpoint + ' · ' + port.assistance.message)">
         <Handle v-if="port.connectable !== false" :id="port.endpoint" type="target" :position="Position.Left" />
-        <span>{{ port.name }}<small v-if="port.mode"> {{ port.mode === 'timer' ? port.label : port.mode === 'pull' ? 'Pull · passive' : 'Push' }}</small></span>
+        <span><button v-if="data.kind === 'subsystem'" class="nodrag nopan inspect-input" :aria-label="'Follow public input ' + port.endpoint" @click.stop="emit('public-port-select', port.endpoint, 'inputs')">{{ port.name }}</button><template v-else>{{ port.name }}</template><small v-if="port.mode"> {{ port.mode === 'timer' ? port.label : port.mode === 'pull' ? 'Pull · passive' : 'Push' }}</small></span>
         <code>{{ port.root }}</code><small v-if="port.assistance" class="connection-marker">{{ statusLabel[port.assistance.status as keyof typeof statusLabel] }}</small><small v-else-if="port.reception?.subscriptions.length">{{ port.reception.subscriptions.length }} link(s) · {{ port.reception.conflict ? 'QoS conflict' : port.reception.policy.buffer }}</small>
       </div>
-      <div v-for="port in data.outputs" :key="'o' + port.endpoint" class="node-port output" :data-connection-status="port.assistance?.status" :title="port.assistance?.message" @pointerenter="port.assistance && emit('port-hover', port.endpoint + ' · ' + port.assistance.message)"><span>{{ port.name }}</span><code>{{ port.root }}</code><small v-if="port.assistance" class="connection-marker">{{ statusLabel[port.assistance.status as keyof typeof statusLabel] }}</small><Handle :id="port.endpoint" type="source" :position="Position.Right" /></div>
+      <div v-for="port in data.outputs" :key="'o' + port.endpoint" class="node-port output" :data-connection-status="port.assistance?.status" :title="port.assistance?.message" @pointerenter="port.assistance && emit('port-hover', port.endpoint + ' · ' + port.assistance.message)">
+        <button v-if="data.kind === 'subsystem'" class="nodrag nopan inspect-input" :aria-label="'Follow public output ' + port.endpoint" @click.stop="emit('public-port-select', port.endpoint, 'outputs')">{{ port.name }}</button>
+        <span v-else>{{ port.name }}</span>
+        <code>{{ port.root }}</code><small v-if="port.assistance" class="connection-marker">{{ statusLabel[port.assistance.status as keyof typeof statusLabel] }}</small><Handle :id="port.endpoint" type="source" :position="Position.Right" />
+      </div>
     </div>
   </div>
 </template>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { VueFlow, useVueFlow, useNodesInitialized } from '@vue-flow/core'
+import { VueFlow, useVueFlow, useNodesInitialized, type Connection, type EdgeMouseEvent, type EdgeUpdateEvent } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
 import { Controls } from '@vue-flow/controls'
 import { MiniMap } from '@vue-flow/minimap'
@@ -11,7 +11,7 @@ import ComponentNode from './ComponentNode.vue'
 import ComponentEditor from './ComponentEditor.vue'
 import InsertComponent from './InsertComponent.vue'
 import SubsystemTools from './SubsystemTools.vue'
-import { graphModel } from '../subsystems'
+import { graphModel, tracePort, type PortDirection, type PortStep } from '../subsystems'
 import { useProject } from '../store'
 import { topology, downstream, type LinkStyle } from '../graph'
 import { layoutGraph } from '../layout'
@@ -24,7 +24,24 @@ const linkStyles = [{ label: 'Curved', value: 'default' }, { label: 'Straight', 
 const model = computed(() => graphModel(store.project))
 const selectedSubscription = computed(() => store.selection?.path?.[0] === 'subscriptions' && store.selection.file === store.project.model
   ? model.value?.subscriptions?.[Number(store.selection.path[1])] : null)
+const publicPort = ref<{ endpoint: string; direction: PortDirection } | null>(null)
+watch(() => store.selection, () => { publicPort.value = null }, { flush: 'sync' })
+const paths = computed(() => {
+  const route = (label: string, endpoint: string, direction: PortDirection, external = false) => ({
+    label, endpoint, direction, external, steps: external ? [] : tracePort(store.project, endpoint, direction),
+  })
+  if (publicPort.value) {
+    const { endpoint, direction } = publicPort.value
+    return [route(direction === 'inputs' ? 'Public input' : 'Public output', endpoint, direction)]
+  }
+  const sub = selectedSubscription.value
+  if (!sub) return []
+  const source = route('Source', sub.from_topic ?? sub.from, 'outputs', 'from_topic' in sub)
+  const destination = route('Destination', sub.to, 'inputs')
+  return [source, destination].some(path => path.steps[0]?.kind === 'subsystem') ? [source, destination] : []
+})
 const drag = ref<{ endpoint: string; type: string; external: boolean } | null>(null)
+const moving = ref<{ id: string; model: string; revision: string } | null>(null)
 const connectionFeedback = ref(''), assistant = ref(false), sourceKey = ref(''), target = ref(''), subscriptionId = ref('')
 const sourceSelect = ref<HTMLSelectElement>(), idInput = ref<HTMLInputElement>()
 const connectButton = ref<{ $el: HTMLButtonElement }>()
@@ -53,7 +70,7 @@ const selectedComponents = computed(() => getSelectedNodes.value.filter(node => 
 let graphInspection: typeof store.selection = null
 const worker = new Worker(new URL('../layout.worker.ts', import.meta.url), { type: 'module' })
 watch(() => store.project?.revision, () => { connectionFeedback.value = '' })
-watch(() => [store.project?.model, store.project?.revision, store.project?.validation, labels.value, search.value, scope.value, linkStyle.value, showActivations.value, store.selection, drag.value], () => {
+watch(() => [store.project?.model, store.project?.revision, store.project?.validation, labels.value, search.value, scope.value, linkStyle.value, showActivations.value, store.selection, drag.value, store.busy, store.pending], () => {
   const graph = topology(model.value, store.project?.workspace, labels.value, linkStyle.value, showActivations.value)
   const inspectionChanged = store.selection !== graphInspection
   const selectedIds = new Set(getSelectedNodes.value.map(node => node.id))
@@ -63,13 +80,16 @@ watch(() => [store.project?.model, store.project?.revision, store.project?.valid
   graph.nodes.forEach(node => { node.class = search.value && !node.data.name.toLowerCase().includes(search.value.toLowerCase()) || highlighted && !highlighted.has(node.data.name) ? 'dimmed' : ''; node.selected = inspectionChanged ? node.id === inspectedId || !!chosen && !!node.data.members?.includes(chosen) : selectedIds.has(node.id) })
   if (drag.value) for (const node of graph.nodes) {
     for (const port of node.data.inputs) if (drag.value.type === 'source') {
-      port.assistance = assessConnection(store.project, drag.value, port.endpoint)
+      port.assistance = assessConnection(store.project, drag.value, port.endpoint, moving.value?.id)
     }
     for (const port of node.data.outputs) if (drag.value.type === 'target') {
-      port.assistance = assessConnection(store.project, { endpoint: port.endpoint, external: node.data.kind === 'external' }, drag.value.endpoint)
+      port.assistance = assessConnection(store.project, { endpoint: port.endpoint, external: node.data.kind === 'external' }, drag.value.endpoint, moving.value?.id)
     }
   }
-  graph.edges.forEach((edge: any) => { edge.selected = store.selection?.file === store.project?.model && store.selection?.path?.[0] === 'subscriptions' && edge.data.index === Number(store.selection.path[1]) })
+  graph.edges.forEach((edge: any) => {
+    edge.selected = selectedSubscription.value?.id === edge.id
+    edge.updatable = edge.selected && model.value?.version === 2 && !store.busy && !store.pending
+  })
   nodes.value = graph.nodes; edges.value = graph.edges
   graphInspection = store.selection
 }, { immediate: true, deep: false })
@@ -91,6 +111,22 @@ async function revealNavigation() {
   if (ids.length) { search.value = ''; await nextTick(); fitView({ nodes: ids, padding: 0.35, maxZoom: 1 }) }
 }
 watch(() => props.navigationRequest, request => { pendingNavigation = !!request; revealNavigation() }, { immediate: true })
+function inspectPublicPort(endpoint: string, direction: PortDirection) {
+  store.select(store.project.model, ['subsystems', endpoint.split('.')[0]])
+  publicPort.value = { endpoint, direction }
+}
+function openPortStep(steps: PortStep[], index: number, direction: PortDirection) {
+  for (const boundary of steps.slice(0, index)) store.openSubsystem(boundary.owner)
+  const step = steps[index]
+  if (step.kind === 'component') {
+    store.editComponent(step.owner)
+    store.select(store.project.model, ['components', step.owner, direction, step.port])
+  } else {
+    inspectPublicPort(step.endpoint, direction)
+    pendingNavigation = true
+    void revealNavigation()
+  }
+}
 async function layout() {
   layoutBusy.value = true
   const graph = layoutGraph(nodes.value, edges.value)
@@ -104,14 +140,48 @@ async function layout() {
   }
   worker.postMessage({ id: Date.now(), graph })
 }
-function validConnection(connection: any) {
+function validConnection(connection: Connection) {
   return !!connection.sourceHandle && !!connection.targetHandle && assessConnection(store.project,
-    { endpoint: connection.sourceHandle, external: connection.source.startsWith('external:') }, connection.targetHandle).status !== 'incompatible'
+    { endpoint: connection.sourceHandle, external: connection.source.startsWith('external:') },
+    connection.targetHandle, moving.value?.id).status !== 'incompatible'
 }
 function startConnection(event: any) {
   if (!event.handleId || !event.nodeId || !event.handleType) return
   drag.value = { endpoint: event.handleId, type: event.handleType, external: event.nodeId.startsWith('external:') }
   connectionFeedback.value = 'Choose a port: ✓ compatible · ? contract unchecked · × unavailable. Hover a port for details.'
+}
+function endConnection() {
+  drag.value = null
+  moving.value = null
+}
+function startMove({ edge }: EdgeMouseEvent) {
+  moving.value = { id: edge.id, model: store.project.model, revision: store.project.revision }
+}
+async function previewMove({ edge, connection }: EdgeUpdateEvent) {
+  const move = moving.value
+  if (!move || move.id !== edge.id || move.model !== store.project.model || move.revision !== store.project.revision
+    || store.pending || store.busy || !connection.sourceHandle || !connection.targetHandle) return
+  const subscription = selectedSubscription.value
+  if (subscription?.id !== move.id) return
+  const source = { endpoint: connection.sourceHandle, external: connection.source.startsWith('external:') }
+  const sourceField = source.external ? 'from_topic' : 'from'
+  const target = connection.targetHandle
+  const sourceChanged = subscription[sourceField] !== source.endpoint
+  const targetChanged = subscription.to !== target
+  if (sourceChanged === targetChanged) return
+  let result = assessConnection(store.project, source, target, edge.id)
+  if (result.status === 'unknown') {
+    connectionFeedback.value = 'Checking the SDL contract…'
+    await store.validate()
+    if (move.model !== store.project.model || move.revision !== store.project.revision
+      || store.pending || store.busy || selectedSubscription.value?.id !== move.id) return
+    result = assessConnection(store.project, source, target, edge.id)
+  }
+  connectionFeedback.value = result.message
+  if (result.status === 'compatible') {
+    await store.command({ action: 'move_subscription', subscription: edge.id,
+      ...(targetChanged ? { to: target } : { [sourceField]: source.endpoint }) })
+  }
 }
 async function closeAssistant() {
   assistant.value = false
@@ -205,6 +275,18 @@ onBeforeUnmount(() => worker.terminate())
         <label>Link style<Select v-model="linkStyle" :options="linkStyles" option-label="label" option-value="value" aria-label="Link style" /></label>
       </div></details>
     </div>
+    <section v-if="paths.length && !assistant" class="port-paths" aria-label="Connection path">
+      <div v-for="path in paths" :key="path.label" class="port-path">
+        <strong>{{ path.label }}</strong>
+        <ol v-if="path.steps.length" :aria-label="path.label + ' path'">
+          <li v-for="(step, index) in path.steps" :key="index">
+            <button type="button" @click="openPortStep(path.steps, index, path.direction)">{{ step.endpoint }}</button>
+          </li>
+        </ol>
+        <code v-else>{{ path.endpoint }}</code>
+        <small v-if="!path.external && path.steps.at(-1)?.kind !== 'component'">Port mapping unavailable</small>
+      </div>
+    </section>
     <InsertComponent v-if="selectedSubscription && model.version === 2 && !assistant" :key="store.project.model + ':' + selectedSubscription.id" :model="model" :subscription="selectedSubscription" />
     <form v-if="assistant" class="connection-assistant" aria-label="Connect ports" @submit.prevent="previewConnection" @keydown.esc.stop="closeAssistant">
       <label>Publisher<select ref="sourceSelect" v-model="sourceKey" aria-label="Connection publisher"><option value="" disabled>Choose an output</option><option v-for="source in sourceOptions" :key="source.key" :value="source.key">{{ source.endpoint }}{{ source.external ? ' (external topic)' : '' }}</option></select></label>
@@ -214,8 +296,10 @@ onBeforeUnmount(() => worker.terminate())
       <p id="connection-assessment" role="status" :data-status="assessment?.status">{{ assessment ? statusLabel[assessment.status] + ' · ' + assessment.message : 'Choose a publisher and destination. Inputs with existing producers can receive another connection.' }}</p>
     </form>
     <p v-if="connectionFeedback" class="connection-feedback" role="status">{{ connectionFeedback }}</p>
-    <VueFlow v-model:nodes="nodes" v-model:edges="edges" fit-view-on-init :is-valid-connection="validConnection" :multi-selection-key-code="['Shift', 'Control', 'Meta']" :delete-key-code="null" :min-zoom="0.15" :max-zoom="2" @nodes-initialized="revealNavigation" @node-click="selected" @node-double-click="expand" @edge-click="event => store.select(store.project.model, ['subscriptions', String(event.edge.data.index)])" @connect-start="startConnection" @connect-end="drag = null" @connect="connect" @node-drag-stop="position">
-      <template #node-component="nodeProps"><ComponentNode v-bind="nodeProps" @port-hover="message => connectionFeedback = message" @input-select="inspectInput" @edit-component="store.editComponent" @open-subsystem="store.openSubsystem" /></template>
+    <VueFlow v-model:nodes="nodes" v-model:edges="edges" fit-view-on-init :is-valid-connection="validConnection" :multi-selection-key-code="['Shift', 'Control', 'Meta']" :delete-key-code="null" :min-zoom="0.15" :max-zoom="2"
+      @nodes-initialized="revealNavigation" @node-click="selected" @node-double-click="expand" @edge-click="event => store.select(store.project.model, ['subscriptions', String(event.edge.data.index)])"
+      @edge-update-start="startMove" @edge-update="previewMove" @connect-start="startConnection" @connect-end="endConnection" @connect="connect" @node-drag-stop="position">
+      <template #node-component="nodeProps"><ComponentNode v-bind="nodeProps" @port-hover="message => connectionFeedback = message" @input-select="inspectInput" @edit-component="store.editComponent" @open-subsystem="store.openSubsystem" @public-port-select="inspectPublicPort" /></template>
       <Background :gap="24" pattern-color="#c8d5e5" /><MiniMap pannable zoomable /><Controls />
     </VueFlow>
     <p class="graph-caption">{{ Object.keys(store.project.documents[store.project.model]?.value?.components || {}).length }} components · {{ Object.keys(model?.subsystems || {}).length }} subsystems · {{ model?.subscriptions?.length || 0 }} subscriptions · {{ selectedComponents.length }} components selected · {{ selectedGroups.length }} groups selected · Shift/Ctrl/Cmd + click to select multiple · Shift + drag to select an area · drag between ports to connect</p>
@@ -228,6 +312,14 @@ onBeforeUnmount(() => worker.terminate())
 .subsystem-breadcrumbs button { border: none; background: none; color: #3159a4; cursor: pointer; }
 .graph-overview { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .graph-overview :deep(.vue-flow) { flex: 1; min-height: 0; }
+.graph-overview :deep(.vue-flow__edgeupdater) { fill: #fff; stroke: #3159a4; stroke-width: 2; cursor: grab; }
+.graph-overview :deep(.vue-flow__edgeupdater:hover) { fill: #e7efff; }
+.port-paths { padding: 8px 16px; border-bottom: 1px solid #dce4ef; font-size: 12px; }
+.port-path, .port-path ol { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
+.port-path strong { min-width: 75px; }
+.port-path ol { list-style: none; margin: 0; padding: 0; }
+.port-path li + li::before { content: '›'; padding-right: 6px; color: #64748b; }
+.port-path button { border: 0; background: none; color: #3159a4; text-decoration: underline; padding: 2px 3px; }
 .connection-assistant { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; padding: 14px 16px; background: #f7f9fd; border-bottom: 1px solid #dce4ef; }
 .connection-assistant label { min-width: 150px; flex: 1; font-size: 11px; }
 .connection-assistant select, .connection-assistant input { width: 100%; min-height: 34px; padding: 6px; border: 1px solid #bcc9dd; border-radius: 5px; background: white; color: #334c6e; }

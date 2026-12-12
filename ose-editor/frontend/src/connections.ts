@@ -19,7 +19,7 @@ export function inputs(model: any): string[] {
     Object.entries(component.inputs || {}).filter(([, desc]) => inputKind(desc) !== 'timer').map(([port]) => name + '.' + port))
 }
 
-export function assessConnection(project: any, source: Publisher, target: string): Assessment {
+export function assessConnection(project: any, source: Publisher, target: string, replacedId?: string): Assessment {
   const reject = (message: string): Assessment => ({ status: 'incompatible', message })
   const document = project?.documents[project.model], model = graphModel(project)
   if (!model || document.stale) return reject('Repair the model source before connecting ports.')
@@ -33,10 +33,11 @@ export function assessConnection(project: any, source: Publisher, target: string
   if (!publisher.root || !consumer.root) return reject('Both ports need a logical root type.')
   if (publisher.root !== consumer.root) return reject(`Different logical roots: ${publisher.root} → ${consumer.root}.`)
   const subscription = source.external ? { from_topic: source.endpoint, to: target } : { from: source.endpoint, to: target }
-  const candidate = { ...model, subscriptions: [...(model.subscriptions || []), subscription] }
+  const subscriptions = (model.subscriptions || []).filter((sub: any) => sub.id !== replacedId)
+  const candidate = { ...model, subscriptions: [...subscriptions, subscription] }
   const cycle = activationCycle(candidate)
   const executionNote = cycle ? ' Requires simulated execution with --microsteps for activation cycle: ' + cycle.join(' → ') : ''
-  if (receptionFor(model, target).conflict) return reject('The destination has conflicting reception settings. Repair its shared reception policy first.')
+  if (receptionFor({ subscriptions }, target).conflict) return reject('The destination has conflicting reception settings. Repair its shared reception policy first.')
   const validation = project.validation?.revision === project.revision ? project.validation : null
   const report = validation?.connection_contracts?.find((item: any) => item.root === publisher.root &&
     item.publisher_schema === (publisher.schema || model.schemas) && item.consumer_schema === (consumer.schema || model.schemas))

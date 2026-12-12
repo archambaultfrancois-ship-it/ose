@@ -469,6 +469,40 @@ class Project:
             self._inherit_reception(subscription, subs)
             self.json_set(self.model, ['subscriptions', '-'], subscription)
             self._check_connection(subscription)
+        elif action == 'move_subscription':
+            from ose.delivery.policies import SubscriptionPolicy
+            subscriptions = self.application_model()['subscriptions']
+            index = next((i for i, sub in enumerate(subscriptions) if sub['id'] == command['subscription']), None)
+            if index is None:
+                raise ValueError('Choose an existing subscription')
+            endpoints = {'from', 'from_topic', 'to'} & command.keys()
+            if len(endpoints) != 1:
+                raise ValueError('Move one subscription endpoint at a time')
+            field, = endpoints
+            endpoint = command[field]
+            original = subscriptions[index]
+            if not isinstance(endpoint, str) or not endpoint or original.get(field) == endpoint:
+                raise ValueError('Choose a different endpoint')
+            path = ['subscriptions', str(index)]
+            subscription = {**original, field: endpoint}
+            if field == 'to':
+                self._inherit_reception(subscription, subscriptions)
+                previous = SubscriptionPolicy.resolve(original.get('qos')).reception()
+                if SubscriptionPolicy.resolve(subscription.get('qos')).reception() != previous:
+                    self.json_set(self.model, [*path, 'qos'], subscription['qos'])
+            else:
+                if field == 'from_topic':
+                    for key in self.deployments:
+                        routes = loads(self.document(key).text).get('subscriptions', {})
+                        if routes.get(original['id'], {}).get('routing', 'broker') != 'broker':
+                            raise ValueError(f'External inputs require broker routing in {key}')
+                other = 'from_topic' if field == 'from' else 'from'
+                if other in subscription:
+                    subscription.pop(other)
+                    doc = self.document(self.model)
+                    doc.text = doc.parsed().rename([*path, other], field)
+            self.json_set(self.model, [*path, field], endpoint)
+            self._check_connection(subscription, require_contract=True)
         elif action == 'set_reception':
             from ose.delivery.policies import SubscriptionPolicy
             model = loads(self.document(self.model).text)
@@ -558,11 +592,12 @@ class Project:
 
     def _check_connection(self, subscription, *, require_contract=False):
         model = self.connection_model()
-        target, input_name = subscription['to'].split('.')
+        from ose.modeling.activation import activation_graph
+        from ose.modeling.validation import endpoint
+        target, input_name = endpoint(subscription['to'], model['components'], 'inputs')
         consumer = model['components'][target]['inputs'][input_name]
         if consumer.get('kind') == 'timer':
             raise ValueError('Timer inputs cannot receive a subscription')
-        from ose.modeling.activation import activation_graph
         # Match OSE's JSON number types; the editor's Decimal values are
         # retained for source edits, but timer validation expects int/float.
         activation_graph(model)
@@ -570,7 +605,9 @@ class Project:
             source, output = subscription['from'].split('.')
             publisher = model['components'][source]['outputs'][output]
         else:
-            publisher = model['external_topics'][subscription['from_topic']]
+            publisher = model.get('external_topics', {}).get(subscription['from_topic'])
+            if publisher is None:
+                raise ValueError('Unknown external topic: ' + subscription['from_topic'])
         from ose_editor.component_commands import check_contract
         check_contract(self, model, publisher, consumer, required=require_contract)
         self._check_reception(subscription['to'])

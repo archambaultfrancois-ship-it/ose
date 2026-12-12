@@ -71,7 +71,7 @@ def check_contract(project, model, publisher, consumer, *, required=False):
                                      + (' at ' + report['path'] if report.get('path') else ''))
                 return
     if required:
-        raise ValueError('Validate the current revision to check both SDL contracts before insertion')
+        raise ValueError('Validate the current revision to check the SDL contract')
 
 
 def execute(project, command):
