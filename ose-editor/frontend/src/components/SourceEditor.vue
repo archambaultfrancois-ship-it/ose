@@ -32,7 +32,8 @@ async function load() {
   view?.destroy()
   const draft = store.sourceDrafts[props.file] ?? baseline
   changed.value = draft !== baseline
-  view = new EditorView({ parent: host.value, state: EditorState.create({ doc: draft, extensions: [basicSetup, props.format === 'json' ? json() : sdl,
+  const language = props.format === 'json' ? json() : props.format === 'text' ? [] : sdl
+  view = new EditorView({ parent: host.value, state: EditorState.create({ doc: draft, extensions: [basicSetup, language,
     EditorView.updateListener.of(update => { if (update.docChanged) { const text = update.state.doc.toString(); changed.value = text !== baseline; if (changed.value) store.sourceDrafts[props.file] = text; else delete store.sourceDrafts[props.file] } }),
     EditorView.theme({ '&': { height: '100%' }, '.cm-scroller': { overflow: 'auto', fontFamily: 'ui-monospace, monospace', fontSize: '13px' } }),
   ] }) })

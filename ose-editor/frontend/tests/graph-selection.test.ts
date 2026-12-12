@@ -5,9 +5,10 @@ import { createPinia, setActivePinia } from 'pinia'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import PrimeVue from 'primevue/config'
 import Select from 'primevue/select'
-import { VueFlow } from '@vue-flow/core'
+import { VueFlow, isEdge } from '@vue-flow/core'
 import GraphView from '../src/components/GraphView.vue'
 import { useProject } from '../src/store'
+import { draftTopology } from '../src/draft-changes'
 
 let wrapper: VueWrapper | undefined
 afterEach(() => {
@@ -55,6 +56,64 @@ async function click(name: string, modifier?: 'Shift' | 'Control' | 'Meta') {
 function selected() {
   return wrapper!.findAll('.vue-flow__node.selected').map(node => node.attributes('data-id')).sort()
 }
+
+describe('draft graph review', () => {
+  const reading = { root: 'Reading' }
+  const saved = { version: 2, components: {
+    sensor: { inputs: {}, outputs: { out: reading } },
+    display: { inputs: { input: reading, old: reading }, outputs: {} },
+    legacy: { inputs: {}, outputs: { out: reading } },
+  }, subscriptions: [
+    { id: 'moved', from: 'sensor.out', to: 'display.old' },
+    { id: 'removed', from: 'legacy.out', to: 'display.input' },
+  ] }
+  const draft = { version: 2, components: {
+    sensor: { inputs: {}, outputs: { out: reading } },
+    display: { inputs: { input: reading }, outputs: {} },
+    filter: { inputs: { input: reading }, outputs: { out: reading } },
+  }, subscriptions: [
+    { id: 'moved', from: 'sensor.out', to: 'filter.input' },
+    { id: 'added', from: 'filter.out', to: 'display.input' },
+  ] }
+
+  it('marks moved, deleted and new subscriptions and retains a deleted port', () => {
+    const graph = draftTopology(draft, saved, {}, true, 'default', false)
+    expect(graph.edges.map((edge: any) => [edge.id, edge.data.change.kind, edge.targetHandle])).toEqual([
+      ['moved', 'modified', 'filter.input'], ['added', 'added', 'display.input'], ['removed', 'removed', 'display.input'],
+    ])
+    const display = graph.nodes.find(node => node.data.name === 'display')
+    expect(display.data.inputs).toContainEqual(expect.objectContaining({ name: 'old', change: expect.objectContaining({ kind: 'removed' }) }))
+    expect(graph.nodes.find(node => node.id === 'component:legacy')?.data.change.kind).toBe('removed')
+  })
+
+  it('opens the saved and draft declarations for a changed port, then returns to editing', async () => {
+    const { store, wrapper } = await graph()
+    store.project = { ...store.project, documents: { 'model.json': { value: draft } } }
+    const api = vi.spyOn(store, 'api').mockResolvedValue({ model: saved, subsystems: {} })
+    const toggle = wrapper.get('input[aria-label="Draft changes"]')
+    await toggle.setValue(true)
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith('graph-baseline?model=model.json&revision=r1')
+    expect(wrapper.get('[data-id="component:filter"] .component-node').attributes('data-draft-change')).toBe('added')
+    const flow = proxyRefs(wrapper.getComponent(VueFlow).vm.$.exposed!)
+    expect(flow.getEdges.map((edge: any) => [edge.id, edge.data.change.kind])).toEqual([
+      ['moved', 'modified'], ['added', 'added'], ['removed', 'removed'],
+    ])
+    await wrapper.get('button[aria-label="Review input display.old"]').trigger('click')
+    const review = wrapper.get('section[aria-label="Draft changes"]')
+    expect(review.text()).toContain('Removed · display.old')
+    expect(review.find('pre').text()).toContain('"root": "Reading"')
+    api.mockResolvedValue({ model: draft, subsystems: {} })
+    store.project = { ...store.project, revision: 'r2' }
+    await flushPromises()
+    expect(api).toHaveBeenLastCalledWith('graph-baseline?model=model.json&revision=r2')
+    expect(review.text()).toContain('No changes on this graph.')
+    expect(wrapper.find('[data-id="component:legacy"]').exists()).toBe(false)
+    await toggle.setValue(false)
+    expect(wrapper.find('button[aria-label="Review input display.old"]').exists()).toBe(false)
+    expect(wrapper.find('button[aria-label="Edit input display.input"]').exists()).toBe(true)
+  })
+})
 
 describe('graph component selection', () => {
   it.each(['Shift', 'Control', 'Meta'] as const)('selects a mouse rectangle with %s + drag without moving the viewport', async modifier => {
@@ -230,11 +289,11 @@ describe('graph component selection', () => {
     const before = JSON.stringify(store.project)
     const style = wrapper.findAllComponents(Select).find(select => select.props('optionValue') === 'value')!
     const flow = wrapper.getComponent(VueFlow)
-    expect(flow.props('edges')[0].type).toBe('default')
+    expect(flow.props('modelValue').find(isEdge)?.type).toBe('default')
     for (const type of ['straight', 'smoothstep', 'default']) {
       style.vm.$emit('update:modelValue', type)
       await flushPromises()
-      expect(flow.props('edges')[0]).toMatchObject({ type, sourceHandle: 'source.out', targetHandle: 'compute.input', label: 'readings', markerEnd: 'arrowclosed' })
+      expect(flow.props('modelValue').find(isEdge)).toMatchObject({ type, sourceHandle: 'source.out', targetHandle: 'compute.input', label: 'readings', markerEnd: 'arrowclosed' })
       expect(selected()).toEqual(['component:compute', 'component:source'])
     }
     expect(JSON.stringify(store.project)).toBe(before)

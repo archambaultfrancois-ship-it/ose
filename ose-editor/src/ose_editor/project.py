@@ -64,10 +64,14 @@ class Document:
 
     @property
     def format(self):
+        if self.role == 'handler':
+            return 'text'
         name = self.path.name
         return 'sdl' if name.endswith('.sdl') else 'yaml' if name.endswith(('.yaml', '.yml')) else 'xsd' if name.endswith('.xsd') else 'json'
 
     def parsed(self):
+        if self.role == 'handler':
+            return None
         if self.format == 'json':
             return JsonSource(self.text)
         if self.format == 'sdl':
@@ -136,7 +140,20 @@ class Project:
         self.selected_deployment = self.workspace.get('selected_deployment') if self.workspace.get('selected_deployment') in self.deployments else self.deployments[0] if self.deployments else None
         self.workspace['selected_deployment'] = self.selected_deployment
         self.discover()
+        for key in self.workspace.get('starter_sources', []):
+            path = self.resolve(key)
+            if path.is_file():
+                self.load(path, 'handler')
+        initial = [self.model, *self.deployments]
+        self.initial_draft = ({key: self.documents[key].text for key in initial}
+                              if create and self.deployments and set(self.documents) == set(initial)
+                              and all(self.documents[key].baseline is None for key in initial) else {})
         self.draft_recovery = self._read_draft()
+
+    def can_initialize(self):
+        return (bool(self.initial_draft) and self.model == self.root_model and not (self.recovery or self.draft_recovery)
+                and {key: doc.text for key, doc in self.documents.items() if doc.active} == self.initial_draft
+                and all(self.documents[key].baseline is None for key in self.initial_draft))
 
     def close(self):
         if not self.lock.closed:
@@ -215,8 +232,9 @@ class Project:
                 self.execute(command)
                 after = self.snapshot()
                 changes = []
-                for key in sorted(set(before['documents']) | set(after['documents'])):
-                    old, new = before['documents'].get(key, ''), after['documents'].get(key, '')
+                previous = {} if command.get('action') == 'initialize_project' else before['documents']
+                for key in sorted(set(previous) | set(after['documents'])):
+                    old, new = previous.get(key, ''), after['documents'].get(key, '')
                     if old != new:
                         changes.append({'file': key, 'diff': ''.join(difflib.unified_diff(old.splitlines(True), new.splitlines(True), fromfile=key, tofile=key)),
                                         'identity_changes': self.identity_changes(key, old, new)})
@@ -298,7 +316,10 @@ class Project:
         action = command['action']
         if action in ('configure_input', 'configure_output', 'configure_activation', 'duplicate_port', 'remove_port', 'add_component', 'remove_component', 'connect', 'duplicate_subscription', 'set_reception', 'rename'):
             self.application_model()
-        if action in ('instantiate_subsystem', 'create_subsystem', 'remove_subsystem', 'expose_subsystem_port', 'extract_subsystem'):
+        if action == 'initialize_project':
+            from .starter import initialize
+            initialize(self, command)
+        elif action in ('instantiate_subsystem', 'create_subsystem', 'remove_subsystem', 'expose_subsystem_port', 'extract_subsystem'):
             from .subsystems import execute
             execute(self, command)
         elif action == 'source':
@@ -309,6 +330,8 @@ class Project:
         elif action in ('set', 'delete', 'rename_key'):
             doc = self.document(command['file'])
             parsed = doc.parsed()
+            if parsed is None:
+                raise ValueError('Edit handler code in Sources')
             path = command.get('path', [])
             if action == 'rename_key':
                 doc.text = parsed.rename(path, command['name'])
@@ -833,6 +856,7 @@ class Project:
         return sorted(result)
 
     def projection(self):
+        from .starter import commands, LANGUAGES
         from .subsystems import port_projection
         ports, composition_errors = port_projection(self)
         result, diagnostics = {}, [*self.discovery_errors, *composition_errors]
@@ -846,7 +870,7 @@ class Project:
                 parsed = doc.parsed()
                 if isinstance(parsed, SdlSource):
                     item.update(nodes=parsed.nodes, package=parsed.package, comments=parsed.comments())
-                else:
+                elif parsed is not None:
                     item.update(value=web(parsed.root.value), tree=parsed.tree())
                 self.last_valid[key] = deepcopy(item)
             except (ValueError, KeyError, TypeError, IndexError, AttributeError) as error:
@@ -865,6 +889,8 @@ class Project:
                 'workspace': deepcopy(self.workspace), 'diagnostics': diagnostics, 'validation': validation,
                 'subsystems': ports, 'model_contexts': deepcopy(self.model_contexts),
                 'definitions': deepcopy(self.subsystem_definitions), 'schema_contexts': deepcopy(self.schema_contexts),
+                'starter_languages': LANGUAGES if self.can_initialize() else {},
+                'starter_commands': commands(self),
                 'dirty': any(doc.dirty for doc in self.documents.values() if doc.active) or any(doc.deleted for doc in self.documents.values()) or self.workspace != self.workspace_baseline,
                 'can_undo': bool(self.history), 'can_redo': bool(self.redo_history), 'recovery': bool(self.recovery), 'draft_recovery': bool(self.draft_recovery)}
 

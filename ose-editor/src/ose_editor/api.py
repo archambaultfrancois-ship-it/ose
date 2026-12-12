@@ -103,6 +103,13 @@ def create_app(project, sdl_root, token=None):
         with project.mutex:
             return {'revision': project.revision, 'changes': project.differences()}
 
+    @app.get('/api/v1/graph-baseline')
+    def saved_graph(model: str, revision: str, deployment: str | None = None):
+        from .subsystems import graph_baseline
+        with project.mutex:
+            project.check_revision(revision)
+            return graph_baseline(project, model, deployment)
+
     @app.post('/api/v1/commands/prepare')
     def prepare(body: dict):
         return project.prepare(body['command'], body['revision'])

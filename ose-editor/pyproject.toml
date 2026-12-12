@@ -17,4 +17,4 @@ test = ["httpx>=0.28,<1", "httpx2>=2.16,<3; python_version >= '3.11'", "build>=1
 where = ["src"]
 
 [tool.setuptools.package-data]
-ose_editor = ["static/*", "static/assets/*", "coverage.json"]
+ose_editor = ["static/*", "static/assets/*", "starter_sources/*/*/*", "coverage.json"]

@@ -21,8 +21,10 @@ import type { SourceTarget } from './source-location'
 import type { NavigationTarget } from './navigation'
 import NavigationPalette from './components/NavigationPalette.vue'
 import DiagnosticsView from './components/DiagnosticsView.vue'
+import ProjectStarter from './components/ProjectStarter.vue'
 import { currentDiagnostics } from './diagnostics'
 const store = useProject(), view = ref('Graph'), filter = ref(''), deployment = ref(''), bottom = ref('Diagnostics'), changes = ref<any[]>([]), usages = ref<any[]>([])
+const skipStarter = ref(false)
 onMounted(() => { if (!store.project) void store.connect() })
 const { explorerOpen, inspectorOpen, diagnosticsOpen, widths, diagnosticsHeight, resize, resizeKey, stopResize } = useWorkspacePanels()
 const componentMode = computed(() => view.value === 'Graph' && !!store.editingComponent)
@@ -104,6 +106,10 @@ function rename() {
 function remove() { const path = store.selection?.path || []; if (store.selection?.file === store.project.model && path[0] === 'subsystems' && path.length === 2) store.command({ action: 'remove_subsystem', name: path[1] }); else if (store.selection?.file === store.project.model && path[0] === 'components' && path.length === 2) store.command({ action: 'remove_component', name: path[1] }); else if (store.selection?.file === store.project.model && path[0] === 'components' && path.length === 4 && ['inputs', 'outputs'].includes(path[2])) store.command({ action: 'remove_port', component: path[1], direction: path[2], port: path[3] }); else if (path.length) store.command({ action: 'delete', file: store.selection?.file, path }) }
 function addDeployment() { const name = window.prompt('New deployment filename, relative to the current model'); if (name) store.command({ action: 'deployment', name, copy: store.project.selected_deployment }) }
 function addSchema() { const name = window.prompt('New schema filename, relative to the application root'); if (name) store.command({ action: 'create_document', name, text: name.endsWith('.sdl') ? 'message NewMessage {\n}\n' : '{"format":"sdl-schema","messages":{}}\n' }) }
+function openDocument(doc: { id: string; role: string }) {
+  store.select(doc.id, [])
+  if (doc.role === 'handler') view.value = 'Sources'
+}
 function exportSchema() { if (!store.selection) return; const format = window.prompt('Export format: sdl, json, yaml or xsd', 'json'); if (!format) return; const name = window.prompt('New filename outside schema inputs (conversion may normalize expressions, aliases and comments)', 'exports/schema.sdl.' + format); if (name) store.command({ action: 'export_schema', file: store.selection.file, format, name }) }
 async function showChanges() { diagnosticsOpen.value = true; bottom.value = 'Changes'; const result = await store.api('changes'); changes.value = result.changes }
 async function showUsages() { diagnosticsOpen.value = true; bottom.value = 'Usages'; const name = store.selection?.path?.at(-1) || ''; const result = await store.api('usages?name=' + encodeURIComponent(name)); usages.value = result.items }
@@ -116,15 +122,21 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', navigationShortcut
   <main v-if="!store.project" class="login-shell">
     <form class="login-card" @submit.prevent="store.load"><div class="brand-mark">◇</div><p class="eyebrow">OSE / AUTHORING</p><h1>Model Editor</h1><p>Compose your application.<br>Keep its sources in your hands.</p><label>Access token<InputText v-model="store.token" type="password" autofocus autocomplete="off" /></label><small>Read the token from the file printed by <code>ose editor</code>.</small><Button type="submit" label="Open workspace" :loading="store.busy" /><p v-if="store.error" role="alert" class="error">{{ store.error }}</p></form>
   </main>
+  <ProjectStarter v-else-if="!skipStarter && Object.keys(store.project.starter_languages || {}).length" @skip="skipStarter = true" />
   <div v-else class="app-shell">
     <header class="app-header"><div class="brand"><span class="brand-mark">◇</span><div><strong>OSE <span>Model Editor</span></strong><small>{{ store.project.name }} <span v-if="store.project.dirty || dirtySource">● Unsaved changes</span></small></div></div>
       <div class="header-actions"><Button label="Go to…" title="Go to… (Ctrl/Cmd+K)" severity="secondary" :disabled="!!store.pending" @click="paletteOpen = true" /><Select v-model="deployment" :options="store.project.root_deployments" placeholder="Select deployment" aria-label="Deployment" /><span class="validation-badge" :data-state="validationState">{{ validationState }}</span><Button label="Validate" severity="secondary" :disabled="!!store.pending || !!store.job && ['queued','running'].includes(store.job.status)" @click="store.validate(deployment)" /><Button label="Save" :disabled="!!store.pending || dirtySource" @click="store.save()" /><Button label="Save draft" severity="secondary" :disabled="!!store.pending || dirtySource" @click="store.save(true)" /></div></header>
     <div v-if="store.error" class="error-banner" role="alert">{{ store.error }}<Button label="Refresh project" variant="text" @click="store.load" /></div>
     <div v-if="store.project.recovery" class="error-banner">An interrupted save needs recovery.<Button label="Restore previous files" @click="store.guard(async () => { store.project = await store.api('recovery', { choice: 'restore' }) })" /><Button label="Complete save" @click="store.guard(async () => { store.project = await store.api('recovery', { choice: 'complete' }) })" /></div>
     <div v-if="store.project.draft_recovery" class="error-banner">An unsaved authoring draft was recovered.<Button label="Restore draft" @click="store.guard(async () => { store.project = await store.api('draft-recovery', { revision: store.project.revision, restore: true }) })" /><Button label="Discard recovered draft" severity="secondary" @click="store.guard(async () => { store.project = await store.api('draft-recovery', { revision: store.project.revision, restore: false }) })" /></div>
+    <details v-if="store.project.starter_commands" class="starter-run" :open="store.project.dirty">
+      <summary>Run the example</summary>
+      <p>Save the project, then run these commands from its directory with the selected language toolchains installed.</p>
+      <pre>{{ store.project.starter_commands.join('\n') }}</pre>
+    </details>
     <div class="workspace-grid" :style="{ gridTemplateColumns: columns }">
       <aside v-show="explorerVisible" id="project-explorer" class="explorer"><div class="panel-heading"><h2>PROJECT</h2><span>{{ documents.length }} files</span></div><InputText v-model="filter" placeholder="Filter files…" aria-label="Filter files" /><div class="explorer-actions"><Button label="+ Component" size="small" severity="secondary" @click="addComponent" /><Button label="+ Schema" size="small" severity="secondary" @click="addSchema" /></div>
-        <div class="file-list"><details v-for="doc in documents" :key="doc.id" open><summary @click.stop="store.select(doc.id, [])"><span>{{ doc.format === 'sdl' ? '◈' : '▤' }}</span><button @click.stop="store.select(doc.id, [])">{{ doc.id }}</button><span v-if="doc.dirty" class="dirty-dot">●</span></summary>
+        <div class="file-list"><details v-for="doc in documents" :key="doc.id" open><summary @click.stop="openDocument(doc)"><span>{{ doc.format === 'sdl' ? '◈' : '▤' }}</span><button @click.stop="openDocument(doc)">{{ doc.id }}</button><span v-if="doc.dirty" class="dirty-dot">●</span></summary>
           <template v-if="doc.tree"><div v-for="child in doc.tree.children" :key="child.name" class="explorer-section"><button @click="store.select(doc.id, child.path)">{{ child.name }} <small>{{ child.children.length || '' }}</small></button><button v-for="item in child.children.slice(0, 80)" :key="item.name" class="explorer-object" @click="store.select(doc.id, item.path)">{{ nodeLabel(item) }}<small>{{ item.kind }}</small></button></div></template>
           <button v-for="item in doc.nodes || []" :key="item.path" class="explorer-object" @click="store.select(doc.id, undefined, item.path)">{{ item.name }} <small>{{ item.kind }}</small></button>
           <small v-if="doc.stale" class="error">Source has syntax errors</small>
@@ -149,7 +161,7 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', navigationShortcut
           <small>{{ selected.role }} · {{ node?.kind || selected.format }}</small>
           <p v-if="selected.stale" class="error">This projection is stale. Repair the source to resume structured edits.</p>
           <div v-if="modelSelection && selectionPath[0] === 'subsystems' && selectionPath.length === 2" class="inspector-section"><p>Public interface of {{ selectionPath[1] }}</p><Button label="Open shared definition" severity="secondary" :disabled="!store.project.subsystems?.[store.project.model]?.[selectionPath[1]]" @click="store.openSubsystem(selectionPath[1]); view = 'Graph'" /><p v-for="direction in ['inputs', 'outputs']" :key="direction">{{ direction }}: {{ Object.keys(store.project.subsystems?.[store.project.model]?.[selectionPath[1]]?.[direction] || {}).join(', ') || 'None' }}</p></div>
-          <InspectorSection title="General">
+          <InspectorSection v-if="selected.role !== 'handler'" title="General">
             <div class="inspector-actions"><Button label="Rename references" size="small" severity="secondary" @click="rename" /><Button label="Duplicate" size="small" severity="secondary" @click="duplicate" /></div>
             <JsonTree v-if="node" :key="store.selection?.file + JSON.stringify(store.selection?.path) + store.project.revision" :node="node" :file="selected.id" :role="selected.role" :readonly="selected.stale" />
             <SdlTree v-else-if="selected.nodes" :nodes="selected.nodes" :file="selected.id" :selected="store.selection?.sdl" :readonly="selected.stale" />
@@ -170,3 +182,10 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', navigationShortcut
   <NavigationPalette v-if="store.project" v-model:visible="paletteOpen" @navigate="navigate" />
   <Dialog :visible="!!store.pending" modal header="Review changes" :style="{ width: 'min(900px, 94vw)' }" @update:visible="visible => { if (!visible) store.pending = null }"><template v-if="store.pending"><p>Apply this operation as one reversible change.</p><article v-for="change in store.pending.changes" :key="change.file" class="diff-file"><h3>{{ change.file }}</h3><pre>{{ change.diff }}</pre><p v-if="change.identity_changes.length" class="error">Field identity changes: {{ change.identity_changes }}</p></article><p v-if="!store.pending.changes.length">Editor layout or workspace metadata changes.</p><details v-if="store.pending.handlers_to_review.length"><summary>Handlers to review</summary><code v-for="handler in store.pending.handlers_to_review" :key="handler" class="handler-path">{{ handler }}</code></details><small>{{ store.pending.external_consumers }}</small></template><template #footer><Button label="Cancel" severity="secondary" @click="store.pending = null" /><Button label="Apply changes" :loading="store.busy" @click="apply" /></template></Dialog>
 </template>
+
+<style scoped>
+.starter-run { background: #edf3fc; border-bottom: 1px solid #dce4ef; padding: 8px 22px; font-size: 12px; }
+.starter-run summary { cursor: pointer; font-weight: 600; }
+.starter-run p { margin-top: 6px; }
+.starter-run pre { margin: 6px 0 0; }
+</style>
