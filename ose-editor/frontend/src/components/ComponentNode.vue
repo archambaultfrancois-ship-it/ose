@@ -19,9 +19,9 @@ const arrows = computed(() => (props.data.activations || []).flatMap((link: any,
 function inspect(port: any) { emit('input-select', port.component, port.port) }
 </script>
 <template>
-  <div class="component-node" :class="[data.kind, { selected, 'execution-component': component }]" :data-draft-change="data.change?.kind">
-    <header><span class="node-icon">{{ data.kind === 'external' ? '↗' : data.kind === 'group' ? '▣' : '◇' }}</span><strong>{{ data.name }}</strong><small>{{ data.change ? draftStyles[data.change.kind as keyof typeof draftStyles].label : data.kind }}</small><button v-if="component && !data.review" class="nodrag nopan edit-component" :aria-label="'Edit component ' + data.name" title="Edit component" @click.stop="emit('edit-component', data.name)" @dblclick.stop>✎</button></header>
-    <div class="node-trigger">{{ component ? 'Per-input callbacks · ' + data.activations.length + ' activation link(s)' : data.kind === 'group' ? 'Visual group · double-click to expand' : data.kind === 'subsystem' ? 'Public interface' : 'External publisher' }}<button v-if="data.kind === 'subsystem' && !data.review" class="nodrag nopan" :disabled="data.definition?.unresolved" @click.stop="emit('open-subsystem', data.name)">Open definition</button></div>
+  <div class="component-node" :class="[data.kind, { selected, 'execution-component': component, 'folded-subsystem': data.subsystem }]" :data-draft-change="data.change?.kind">
+    <header><span class="node-icon">{{ data.kind === 'external' ? '↗' : data.kind === 'group' ? '▣' : '◇' }}</span><strong>{{ data.name }}</strong><button v-if="data.subsystem && !data.review" class="nodrag nopan open-definition" :aria-label="'Open definition ' + data.name" title="Open definition" :disabled="data.definition?.unresolved" @click.stop="emit('open-subsystem', data.name)" @dblclick.stop>↗</button><small>{{ data.change ? draftStyles[data.change.kind as keyof typeof draftStyles].label : data.subsystem ? 'subsystem' : data.kind }}</small><button v-if="component && !data.review" class="nodrag nopan edit-component" :aria-label="'Edit component ' + data.name" title="Edit component" @click.stop="emit('edit-component', data.name)" @dblclick.stop>✎</button></header>
+    <div v-if="!data.subsystem" class="node-trigger">{{ component ? 'Per-input callbacks · ' + data.activations.length + ' activation link(s)' : data.kind === 'group' ? 'Visual group · double-click to expand' : 'External publisher' }}</div>
     <div v-if="component" class="execution-ports" :style="{ minHeight: rows * 64 + 'px' }">
       <svg v-if="data.showActivations" class="activation-arrows" :viewBox="'0 0 400 ' + rows * 64" aria-label="Input event to output activation links">
         <defs><marker :id="marker" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto-start-reverse"><path d="M 0 0 L 6 3 L 0 6 z" fill="context-stroke" /></marker></defs>
@@ -33,7 +33,7 @@ function inspect(port: any) { emit('input-select', port.component, port.port) }
           <button v-if="port.change" class="nodrag nopan inspect-input draft-port" :aria-label="'Review input ' + port.endpoint" @click.stop="emit('draft-change', port.change)">{{ draftStyles[port.change.kind as keyof typeof draftStyles].mark }} {{ port.name }}</button>
           <button v-else-if="!data.review" class="nodrag nopan inspect-input" :aria-label="'Edit input ' + port.endpoint" @click.stop="inspect(port)">{{ port.name }}</button>
           <span v-else>{{ port.name }}</span>
-          <small class="mode-label">{{ port.label }}</small><code v-if="port.root">{{ port.root }}</code>
+          <small class="mode-label">{{ port.label }}</small><small v-if="port.publicAliases?.length" class="public-port">Public · {{ port.publicAliases.join(', ') }}</small><code v-if="port.root">{{ port.root }}</code>
           <small v-if="port.assistance" class="connection-marker">{{ statusLabel[port.assistance.status as keyof typeof statusLabel] }}</small>
           <small v-else-if="port.reception?.subscriptions.length">{{ port.reception.subscriptions.length }} link(s) · {{ port.reception.policy.buffer }}</small>
         </div>
@@ -41,8 +41,18 @@ function inspect(port: any) { emit('input-select', port.component, port.port) }
       <div class="execution-outputs">
         <div v-for="port in data.outputs" :key="port.endpoint" class="node-port output execution-port" :data-draft-change="port.change?.kind" :data-connection-status="port.assistance?.status" :title="port.assistance?.message" @pointerenter="port.assistance && emit('port-hover', port.endpoint + ' · ' + port.assistance.message)">
           <button v-if="port.change" class="nodrag nopan inspect-input draft-port" :aria-label="'Review output ' + port.endpoint" @click.stop="emit('draft-change', port.change)">{{ draftStyles[port.change.kind as keyof typeof draftStyles].mark }} {{ port.name }}</button>
-          <span v-else>{{ port.name }}</span><code>{{ port.root }}</code><small v-if="port.assistance">{{ statusLabel[port.assistance.status as keyof typeof statusLabel] }}</small>
+          <span v-else>{{ port.name }}<small v-if="port.publicAliases?.length" class="public-port">Public · {{ port.publicAliases.join(', ') }}</small></span><code>{{ port.root }}</code><small v-if="port.assistance">{{ statusLabel[port.assistance.status as keyof typeof statusLabel] }}</small>
           <Handle :id="port.endpoint" type="source" :position="Position.Right" />
+        </div>
+      </div>
+    </div>
+    <div v-else-if="data.subsystem" class="subsystem-ports" :style="{ minHeight: rows * 34 + 'px' }">
+      <div v-for="direction in ['inputs', 'outputs']" :key="direction" class="subsystem-port-column">
+        <div v-for="port in data[direction]" :key="port.endpoint" class="node-port" :data-draft-change="port.change?.kind" :class="direction === 'inputs' ? 'input' : 'output'" :data-connection-status="port.assistance?.status" :title="port.assistance?.message" @pointerenter="port.assistance && emit('port-hover', port.endpoint + ' · ' + port.assistance.message)">
+          <Handle v-if="direction === 'outputs' || port.connectable !== false || port.historicalHandle" :id="port.endpoint" :type="direction === 'inputs' ? 'target' : 'source'" :position="direction === 'inputs' ? Position.Left : Position.Right" />
+          <button v-if="port.change" class="nodrag nopan inspect-input draft-port" :aria-label="'Review ' + (direction === 'inputs' ? 'input ' : 'output ') + port.endpoint" @click.stop="emit('draft-change', port.change)">{{ draftStyles[port.change.kind as keyof typeof draftStyles].mark }} {{ port.name }}</button>
+          <button v-else-if="!data.review" class="nodrag nopan inspect-input" :aria-label="'Follow public ' + (direction === 'inputs' ? 'input ' : 'output ') + port.endpoint" @click.stop="emit('public-port-select', port.endpoint, direction as PortDirection)">{{ port.name }}</button>
+          <span v-else>{{ port.name }}</span>
         </div>
       </div>
     </div>
@@ -62,6 +72,13 @@ function inspect(port: any) { emit('input-select', port.component, port.port) }
   </div>
 </template>
 <style scoped>
+.component-node.group { background: #e1ebfa; }
+.component-node.group .node-port { background: transparent; }
+.open-definition { padding: 2px 4px; border: 0; background: none; color: #3159a4; font-size: 14px; line-height: 16px; }
+.subsystem-ports { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); padding: 6px 0; box-sizing: content-box; }
+.subsystem-port-column { display: flex; flex-direction: column; justify-content: center; }
+.subsystem-ports .node-port { min-height: 34px; overflow-wrap: anywhere; }
+.subsystem-ports .output { justify-content: flex-end; text-align: right; }
 .edit-component { border: 0; background: none; color: #3159a4; padding: 2px 6px; font-size: 18px; cursor: pointer; }
 .node-port[data-connection-status=compatible] { background: #eaf7f0; outline: 1px solid #3a926a; }
 .node-port[data-connection-status=incompatible] { background: #fff0ef; color: #9b3535; }
@@ -83,6 +100,7 @@ function inspect(port: any) { emit('input-select', port.component, port.port) }
 .execution-port > span, .inspect-input { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .execution-port code { max-width: 100%; }
 .inspect-input { background: none; border: 0; text-align: left; padding: 0; color: #3159a4; font-size: 11px; }
+.public-port { display: block; color: #3159a4; overflow-wrap: anywhere; }
 .mode-label { color: #536d91; }
 .execution-port[data-mode=pull] .mode-label { color: #6d4ea0; }
 .execution-port[data-mode=timer] .mode-label { color: #966514; }

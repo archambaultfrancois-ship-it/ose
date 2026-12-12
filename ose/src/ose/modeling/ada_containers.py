@@ -29,7 +29,8 @@ def generate(name, node, handler, sdl_root, schemas, destination, identity):
     if node.get('execution_model') != 2:
         raise ValueError('Ada containers require execution model 2')
     types = merge_schemas(name, 'ada', schemas, destination / 'types')
-    api = 'Ose_' + name; stem = api.lower(); packages = sorted({p for p, _ in types.values()})
+    from ose.names import code_identifier
+    api = 'Ose_' + code_identifier(name); stem = api.lower(); packages = sorted({p for p, _ in types.values()})
     if any(p.lower() in (api.lower(), identity.lower(), 'ose_component', 'ose_recording', 'ose_measurements', 'ose_inputs') for p in packages):
         raise ValueError('Ada schema package conflicts with component API')
     def typ(desc): return '.'.join(types[desc['root']])
@@ -164,10 +165,9 @@ end Main;
         obj = objects / f'bridge_{i}.o'; linked.append(str(obj))
         commands.append(tool('CC', 'cc') + ['-std=c99', '-O2', '-I' + str(runtime / 'c'), '-I' + str(sdk / 'c'), '-c', str(src), '-o', str(obj)])
     flags = shlex.split(os.environ.get('ADA_FLAGS', '-gnat2012 -gnata -O2'))
-    rts = ['--RTS=' + os.environ['ADA_RTS']] if os.environ.get('ADA_RTS') else []
     # GNAT timestamps have second precision: rapid regeneration can otherwise
     # reuse a body compiled against an older spec and leave callbacks undefined.
-    commands.append(tool('GNATMAKE', 'gnatmake') + flags + rts + ['-f', '-D', str(objects), '-I' + str(destination), '-I' + str(destination / 'types'),
+    commands.append(tool('GNATMAKE', 'gnatmake') + flags + ['-f', '-D', str(objects), '-I' + str(destination), '-I' + str(destination / 'types'),
                     '-I' + str(handler.parent), '-I' + str(runtime / 'ada'), '-I' + str(sdk / 'ada'), str(destination / 'main.adb'), '-o', str(destination / 'component'), '-largs'] + linked + ['-lm'])
     return {'types': types, 'command': [str(destination / 'component')], 'build': commands}
 
@@ -178,7 +178,8 @@ def scaffold(node, container):
     handler = Path(container['handler']); spec = handler.with_suffix('.ads')
     if handler.exists() and spec.exists(): return
     if handler.exists() or spec.exists(): raise ValueError('Ada handler requires both .ads and .adb; refusing to overwrite a partial pair')
-    name = Path(node['command'][0]).parent.name; api = 'Ose_' + name; unit = container['unit']
+    from ose.names import code_identifier
+    name = Path(node['command'][0]).parent.name; api = 'Ose_' + code_identifier(name); unit = container['unit']
     lines = [f'with {api};', f'package {unit} is', '   pragma Elaborate_Body;',
              f'   type Object is new {api}.Handler with null record;']
     bodies = [f'package body {unit} is']

@@ -243,7 +243,7 @@ ose editor --root .
 L'éditeur charge les définitions, modèles, déploiements et schémas référencés.
 Un sous-système apparaît comme un bloc avec ses seuls ports publics. Les
 connexions graphiques et **Connect ports** utilisent ces ports comme ceux d'un
-composant local. **Open definition**, ou un double-clic sur le bloc, ouvre le
+composant local. **Open definition** ouvre le
 modèle interne ; le fil d'Ariane permet de remonter. Le bandeau indique que
 l'édition modifie la définition partagée, donc toutes ses instances. Chaque
 modèle conserve sa disposition séparément.
@@ -281,6 +281,43 @@ sauvegardées des définitions imbriquées, sans exécuter les handlers. Les
 répertoires de dépendances extérieurs au projet doivent être enregistrés par
 `--source-root` au lancement de l'éditeur.
 
+Les instances des modèles existants sont relues comme des groupes repliés.
+Leur en-tête porte le libellé « subsystem » ; seuls les noms des ports publics
+sont affichés, en deux colonnes centrées verticalement.
+Un double-clic déplie toute la définition du sous-système dans le graphe,
+y compris les niveaux imbriqués, les composants isolés, les liens internes et
+les connexions traversant sa frontière. Le cadrage s’adapte au contenu affiché.
+Le clic-glissé sur un cadre déplié déplace tout son contenu, y compris les
+cadres imbriqués. Un double-clic sur le cadre replie le sous-système.
+
+Un cadre visible entoure la définition dépliée et affiche son fichier source,
+ses entrées, ses sorties et ses paramètres publics. Les alias publics sont
+aussi indiqués sur les ports internes correspondants.
+Les cadres ont un fond teinté et quatre poignées de redimensionnement, aux coins
+uniquement. Pendant le redimensionnement, les composants se replacent automatiquement
+sur plusieurs lignes selon les dimensions du cadre. Les cadres imbriqués se déplacent
+avec leur contenu. Les dimensions et les positions sont conservées dans le workspace. **Auto layout** rétablit des dimensions compactes et tient
+compte des cadres des sous-systèmes et des niveaux imbriqués. Il regroupe les
+composants de chaque définition avec des espacements compacts, puis place les
+cadres selon les liens qui les relient. **Open definition** (↗), dans l’en-tête de la carte repliée,
+ouvre sa définition partagée. Les sous-systèmes
+imbriqués se déplient indépendamment. Sélectionner un groupe visuel permet de
+le convertir avec **Convert group to subsystem** ; la conversion conserve sa
+position et reste annulable. **Add component** est disponible dans la barre du
+graphe, y compris dans une définition et quand l'explorateur est masqué.
+
+Les boucles sur un composant et les liens de retour vers la gauche contournent
+automatiquement les cartes par un trajet local. Un retour interne cherche d’abord
+un passage dans le cadre du sous-système déplié. Un retour externe rejoint le bord
+des cadres concernés puis les contourne par l’extérieur ; les cadres sans rapport
+avec ce lien sont également contournés. Le tracé se recalcule pendant les déplacements et les
+redimensionnements, avec le style de lien sélectionné.
+
+**Auto layout** privilégie les liens Push par rapport aux entrées Pull passives
+pour orienter les cycles. La cellule thermal se place ainsi dans l’ordre
+`plant → analyzer → controller → actuator`, en conservant les liens de retour et
+de politique comme connexions secondaires.
+
 ## Observer la hiérarchie dans la console
 
 Après avoir reconstruit le plan et relancé l'application, la vue **Application
@@ -289,7 +326,12 @@ et les boutons **Open** permettent d'entrer dans les instances et leurs enfants 
 **Parent subsystem** remonte d'un niveau. Les voisins immédiats restent visibles
 pour conserver les liens traversant la frontière. La sélection, les métriques,
 les diagnostics et l'observation des messages continuent d'utiliser les
-identifiants des composants exécutés. Les anciens plans sans métadonnées de
+identifiants des composants exécutés, désormais identiques aux chemins logiques
+(`cell_1.plant`). Le port est séparé par `:`, par exemple
+`cell_1.plant:frame`, et les mesures portent des noms comme
+`cell_1.plant:temperature`. Reconstruire les anciens plans à identifiants `ss_`
+et recréer les sélections ou permissions utilisant ces identifiants.
+Les anciens plans sans métadonnées de
 composition gardent la vue plate.
 
 ## Exploiter les résultats en CI

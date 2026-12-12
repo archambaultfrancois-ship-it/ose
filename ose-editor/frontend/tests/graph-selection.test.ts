@@ -5,7 +5,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import PrimeVue from 'primevue/config'
 import Select from 'primevue/select'
-import { VueFlow, isEdge } from '@vue-flow/core'
+import { VueFlow } from '@vue-flow/core'
 import GraphView from '../src/components/GraphView.vue'
 import { useProject } from '../src/store'
 import { draftTopology } from '../src/draft-changes'
@@ -289,11 +289,11 @@ describe('graph component selection', () => {
     const before = JSON.stringify(store.project)
     const style = wrapper.findAllComponents(Select).find(select => select.props('optionValue') === 'value')!
     const flow = wrapper.getComponent(VueFlow)
-    expect(flow.props('modelValue').find(isEdge)?.type).toBe('default')
+    expect(flow.props('edges')?.[0]?.type).toBe('default')
     for (const type of ['straight', 'smoothstep', 'default']) {
       style.vm.$emit('update:modelValue', type)
       await flushPromises()
-      expect(flow.props('modelValue').find(isEdge)).toMatchObject({ type, sourceHandle: 'source.out', targetHandle: 'compute.input', label: 'readings', markerEnd: 'arrowclosed' })
+      expect(flow.props('edges')?.[0]).toMatchObject({ type, sourceHandle: 'source.out', targetHandle: 'compute.input', label: 'readings', markerEnd: 'arrowclosed' })
       expect(selected()).toEqual(['component:compute', 'component:source'])
     }
     expect(JSON.stringify(store.project)).toBe(before)
