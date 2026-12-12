@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { VueFlow, useVueFlow, useNodesInitialized, type Connection, type EdgeMouseEvent, type EdgeUpdateEvent } from '@vue-flow/core'
+import { VueFlow, useVueFlow, useNodesInitialized, isNode, isEdge, type Elements, type Connection, type EdgeMouseEvent, type EdgeUpdateEvent } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
 import { Controls } from '@vue-flow/controls'
 import { MiniMap } from '@vue-flow/minimap'
@@ -9,19 +9,52 @@ import InputText from 'primevue/inputtext'
 import Select from 'primevue/select'
 import ComponentNode from './ComponentNode.vue'
 import ComponentEditor from './ComponentEditor.vue'
+import DraftChanges from './DraftChanges.vue'
 import InsertComponent from './InsertComponent.vue'
 import SubsystemTools from './SubsystemTools.vue'
 import { graphModel, tracePort, type PortDirection, type PortStep } from '../subsystems'
 import { useProject } from '../store'
 import { topology, downstream, type LinkStyle } from '../graph'
+import { draftTopology, type DraftChange } from '../draft-changes'
 import { layoutGraph } from '../layout'
 import { assessConnection, inputs, publishers, statusLabel, type Publisher } from '../connections'
 const props = defineProps<{ navigationRequest?: number }>()
 const store = useProject(), nodes = ref<any[]>([]), edges = ref<any[]>([]), search = ref(''), labels = ref(true), scope = ref('all'), layoutBusy = ref(false)
+const elements = computed<Elements>({
+  get: () => [...nodes.value, ...edges.value],
+  set: value => { nodes.value = value.filter(isNode); edges.value = value.filter(isEdge) },
+})
 const linkStyle = ref<LinkStyle>('default')
 const showActivations = ref(false)
+const showDraftChanges = ref(false), savedGraph = ref<any>(), draftChange = ref<DraftChange | null>(null)
+const draftStatus = ref('')
 const linkStyles = [{ label: 'Curved', value: 'default' }, { label: 'Straight', value: 'straight' }, { label: 'Right-angle', value: 'smoothstep' }]
 const model = computed(() => graphModel(store.project))
+watch(() => [showDraftChanges.value, store.project?.model, store.project?.revision, store.project?.selected_deployment] as const,
+  async ([enabled, key, revision, deployment], _, onCleanup) => {
+    savedGraph.value = undefined
+    draftChange.value = null
+    draftStatus.value = ''
+    if (!enabled || !key) return
+    if (store.project.documents[key]?.stale || Object.values(model.value?.components || {}).some((node: any) => node._subsystem?.unresolved)) {
+      draftStatus.value = 'Repair the model or subsystem definitions to compare the graph.'
+      return
+    }
+    let active = true
+    onCleanup(() => { active = false })
+    draftStatus.value = 'Loading saved graph…'
+    try {
+      const query = new URLSearchParams({ model: key, revision })
+      if (deployment) query.set('deployment', deployment)
+      const saved = await store.api('graph-baseline?' + query)
+      if (!active) return
+      savedGraph.value = graphModel({ ...store.project, documents: { [key]: { value: saved.model } },
+        subsystems: { [key]: saved.subsystems } })
+      draftStatus.value = ''
+    } catch (error) {
+      if (active) draftStatus.value = (error as Error).message
+    }
+  })
 const selectedSubscription = computed(() => store.selection?.path?.[0] === 'subscriptions' && store.selection.file === store.project.model
   ? model.value?.subscriptions?.[Number(store.selection.path[1])] : null)
 const publicPort = ref<{ endpoint: string; direction: PortDirection } | null>(null)
@@ -70,14 +103,20 @@ const selectedComponents = computed(() => getSelectedNodes.value.filter(node => 
 let graphInspection: typeof store.selection = null
 const worker = new Worker(new URL('../layout.worker.ts', import.meta.url), { type: 'module' })
 watch(() => store.project?.revision, () => { connectionFeedback.value = '' })
-watch(() => [store.project?.model, store.project?.revision, store.project?.validation, labels.value, search.value, scope.value, linkStyle.value, showActivations.value, store.selection, drag.value, store.busy, store.pending], () => {
-  const graph = topology(model.value, store.project?.workspace, labels.value, linkStyle.value, showActivations.value)
+watch(() => [store.project?.model, store.project?.revision, store.project?.validation, labels.value, search.value, scope.value, linkStyle.value, showActivations.value, store.selection, drag.value, store.busy, store.pending, showDraftChanges.value, savedGraph.value], () => {
+  const graph = showDraftChanges.value && savedGraph.value
+    ? draftTopology(model.value, savedGraph.value, store.project.workspace, labels.value, linkStyle.value, showActivations.value)
+    : topology(model.value, store.project?.workspace, labels.value, linkStyle.value, showActivations.value)
   const inspectionChanged = store.selection !== graphInspection
   const selectedIds = new Set(getSelectedNodes.value.map(node => node.id))
   const chosen = ['components', 'subsystems'].includes(store.selection?.path?.[0] || '') ? store.selection?.path?.[1] || '' : ''
   const inspectedId = chosen ? (model.value?.components[chosen]?._subsystem ? 'subsystem:' : 'component:') + chosen : store.selection?.path?.[0] === 'external_topics' ? 'external:' + store.selection.path[1] : ''
   const highlighted = chosen && scope.value !== 'all' ? downstream(model.value, chosen, scope.value) : null
-  graph.nodes.forEach(node => { node.class = search.value && !node.data.name.toLowerCase().includes(search.value.toLowerCase()) || highlighted && !highlighted.has(node.data.name) ? 'dimmed' : ''; node.selected = inspectionChanged ? node.id === inspectedId || !!chosen && !!node.data.members?.includes(chosen) : selectedIds.has(node.id) })
+  graph.nodes.forEach(node => {
+    node.data.review = showDraftChanges.value
+    node.class = search.value && !node.data.name.toLowerCase().includes(search.value.toLowerCase()) || highlighted && !highlighted.has(node.data.name) ? 'dimmed' : ''
+    node.selected = inspectionChanged ? node.id === inspectedId || !!chosen && !!node.data.members?.includes(chosen) : selectedIds.has(node.id)
+  })
   if (drag.value) for (const node of graph.nodes) {
     for (const port of node.data.inputs) if (drag.value.type === 'source') {
       port.assistance = assessConnection(store.project, drag.value, port.endpoint, moving.value?.id)
@@ -88,8 +127,12 @@ watch(() => [store.project?.model, store.project?.revision, store.project?.valid
   }
   graph.edges.forEach((edge: any) => {
     edge.selected = selectedSubscription.value?.id === edge.id
-    edge.updatable = edge.selected && model.value?.version === 2 && !store.busy && !store.pending
+    edge.updatable = !showDraftChanges.value && edge.selected && model.value?.version === 2 && !store.busy && !store.pending
   })
+  if (showDraftChanges.value && savedGraph.value && !draftStatus.value &&
+    !graph.nodes.some(node => node.data.change) && !graph.edges.some((edge: any) => edge.data.change)) {
+    draftStatus.value = 'No changes on this graph.'
+  }
   nodes.value = graph.nodes; edges.value = graph.edges
   graphInspection = store.selection
 }, { immediate: true, deep: false })
@@ -104,7 +147,7 @@ async function revealNavigation() {
     const node = nodes.value.find(node => node.id === 'component:' + path[1] || node.id === 'subsystem:' + path[1] || node.data.members?.includes(path[1]))
     if (node) ids = [node.id]
   } else if (path[0] === 'subscriptions') {
-    const edge = edges.value.find(edge => edge.data.index === Number(path[1]))
+    const edge = edges.value.find(edge => edge.id === selectedSubscription.value?.id)
     if (edge) ids = [edge.source, edge.target]
   } else if (path[0] === 'external_topics') ids = ['external:' + path[1]]
   pendingNavigation = false
@@ -141,7 +184,9 @@ async function layout() {
   worker.postMessage({ id: Date.now(), graph })
 }
 function validConnection(connection: Connection) {
-  return !!connection.sourceHandle && !!connection.targetHandle && assessConnection(store.project,
+  // Vue Flow also validates supplied edges. Review edges can reference saved ports.
+  if (showDraftChanges.value && 'id' in connection) return true
+  return !showDraftChanges.value && !!connection.sourceHandle && !!connection.targetHandle && assessConnection(store.project,
     { endpoint: connection.sourceHandle, external: connection.source.startsWith('external:') },
     connection.targetHandle, moving.value?.id).status !== 'incompatible'
 }
@@ -212,15 +257,21 @@ async function previewConnection() {
 }
 function selected(event: any) {
   const data = event.node.data
+  if (showDraftChanges.value) { draftChange.value = data.change || null; return }
   if (data.kind === 'group') return
   store.select(store.project.model, data.kind === 'external' ? ['external_topics', data.name] : data.kind === 'subsystem' ? ['subsystems', data.name] : ['components', data.name])
   graphInspection = store.selection
+}
+function selectEdge(event: any) {
+  if (showDraftChanges.value) draftChange.value = event.edge.data.change || null
+  else store.select(store.project.model, ['subscriptions', String(event.edge.data.index)])
 }
 function inspectInput(component: string, port: string) {
   store.select(store.project.model, ['components', component, 'inputs', port])
   graphInspection = store.selection
 }
 function expand(event: any) {
+  if (showDraftChanges.value) return
   if (event.node.data.kind === 'subsystem') { store.openSubsystem(event.node.data.name); return }
   if (event.node.data.kind === 'component') { store.editComponent(event.node.data.name); return }
   if (event.node.data.kind !== 'group') return
@@ -259,12 +310,13 @@ onBeforeUnmount(() => worker.terminate())
     <div v-show="!store.editingComponent" class="graph-overview">
     <nav v-if="store.modelTrail.length" class="subsystem-breadcrumbs" aria-label="Subsystem hierarchy"><button v-for="(item, index) in store.modelTrail" :key="index" @click="store.parentModel(index)">{{ index ? ' / ' : '' }}{{ item.name }}</button></nav>
     <p v-if="store.project.model !== store.project.root_model" class="definition-notice">Editing shared definition: {{ store.project.model }}. Changes affect every instance of this definition.</p>
-    <SubsystemTools :selected="selectedComponents" />
+    <SubsystemTools v-if="!showDraftChanges" :selected="selectedComponents" />
     <div class="graph-toolbar">
       <InputText v-model="search" placeholder="Find a component…" aria-label="Find a component" />
-      <Button ref="connectButton" label="Connect ports" severity="secondary" :disabled="!!store.pending" @click="openAssistant()" />
-      <Button label="Auto layout" severity="secondary" :loading="layoutBusy" @click="layout" />
-      <details name="graph-toolbar" class="toolbar-menu" @keydown.esc="($event.currentTarget as HTMLDetailsElement).open = false"><summary>Groups</summary><div class="toolbar-menu-content">
+      <Button v-if="!showDraftChanges" ref="connectButton" label="Connect ports" severity="secondary" :disabled="!!store.pending" @click="openAssistant()" />
+      <Button v-if="!showDraftChanges" label="Auto layout" severity="secondary" :loading="layoutBusy" @click="layout" />
+      <label v-if="model?.version === 2" class="inline"><input type="checkbox" v-model="showDraftChanges" aria-label="Draft changes"> Draft changes</label>
+      <details v-if="!showDraftChanges" name="graph-toolbar" class="toolbar-menu" @keydown.esc="($event.currentTarget as HTMLDetailsElement).open = false"><summary>Groups</summary><div class="toolbar-menu-content">
         <Button label="Group selection" severity="secondary" :disabled="!selectedComponents.length && !selectedGroups.length" @click="group" />
         <Button :label="hasExpandedGroups ? 'Collapse all groups' : 'Expand all groups'" severity="secondary" :disabled="!hasGroups" @click="toggleGroups" />
       </div></details>
@@ -275,7 +327,8 @@ onBeforeUnmount(() => worker.terminate())
         <label>Link style<Select v-model="linkStyle" :options="linkStyles" option-label="label" option-value="value" aria-label="Link style" /></label>
       </div></details>
     </div>
-    <section v-if="paths.length && !assistant" class="port-paths" aria-label="Connection path">
+    <DraftChanges v-if="showDraftChanges" :change="draftChange" :status="draftStatus" @close="draftChange = null" />
+    <section v-if="!showDraftChanges && paths.length && !assistant" class="port-paths" aria-label="Connection path">
       <div v-for="path in paths" :key="path.label" class="port-path">
         <strong>{{ path.label }}</strong>
         <ol v-if="path.steps.length" :aria-label="path.label + ' path'">
@@ -287,22 +340,23 @@ onBeforeUnmount(() => worker.terminate())
         <small v-if="!path.external && path.steps.at(-1)?.kind !== 'component'">Port mapping unavailable</small>
       </div>
     </section>
-    <InsertComponent v-if="selectedSubscription && model.version === 2 && !assistant" :key="store.project.model + ':' + selectedSubscription.id" :model="model" :subscription="selectedSubscription" />
-    <form v-if="assistant" class="connection-assistant" aria-label="Connect ports" @submit.prevent="previewConnection" @keydown.esc.stop="closeAssistant">
+    <InsertComponent v-if="!showDraftChanges && selectedSubscription && model.version === 2 && !assistant" :key="store.project.model + ':' + selectedSubscription.id" :model="model" :subscription="selectedSubscription" />
+    <form v-if="!showDraftChanges && assistant" class="connection-assistant" aria-label="Connect ports" @submit.prevent="previewConnection" @keydown.esc.stop="closeAssistant">
       <label>Publisher<select ref="sourceSelect" v-model="sourceKey" aria-label="Connection publisher"><option value="" disabled>Choose an output</option><option v-for="source in sourceOptions" :key="source.key" :value="source.key">{{ source.endpoint }}{{ source.external ? ' (external topic)' : '' }}</option></select></label>
       <label>Destination input<select v-model="target" aria-label="Connection destination" aria-describedby="connection-assessment"><option value="" disabled>Choose an input</option><option v-for="option in targetOptions" :key="option.endpoint" :value="option.endpoint">{{ option.endpoint }}{{ option.assessment ? ' — ' + statusLabel[option.assessment.status] : '' }}</option></select></label>
       <label>Subscription ID<input ref="idInput" v-model="subscriptionId" aria-label="Connection subscription ID" required /></label>
       <div class="actions"><Button type="submit" label="Preview connection" :disabled="!assessment || assessment.status === 'incompatible' || !subscriptionId.trim() || !!store.pending || store.busy" /><Button type="button" label="Cancel connection" severity="secondary" @click="closeAssistant" /></div>
       <p id="connection-assessment" role="status" :data-status="assessment?.status">{{ assessment ? statusLabel[assessment.status] + ' · ' + assessment.message : 'Choose a publisher and destination. Inputs with existing producers can receive another connection.' }}</p>
     </form>
-    <p v-if="connectionFeedback" class="connection-feedback" role="status">{{ connectionFeedback }}</p>
-    <VueFlow v-model:nodes="nodes" v-model:edges="edges" fit-view-on-init :is-valid-connection="validConnection" :multi-selection-key-code="['Shift', 'Control', 'Meta']" :delete-key-code="null" :min-zoom="0.15" :max-zoom="2"
-      @nodes-initialized="revealNavigation" @node-click="selected" @node-double-click="expand" @edge-click="event => store.select(store.project.model, ['subscriptions', String(event.edge.data.index)])"
+    <p v-if="!showDraftChanges && connectionFeedback" class="connection-feedback" role="status">{{ connectionFeedback }}</p>
+    <VueFlow v-model="elements" fit-view-on-init :is-valid-connection="validConnection" :multi-selection-key-code="['Shift', 'Control', 'Meta']" :delete-key-code="null" :min-zoom="0.15" :max-zoom="2"
+      :nodes-draggable="!showDraftChanges" :nodes-connectable="!showDraftChanges"
+      @nodes-initialized="revealNavigation" @node-click="selected" @node-double-click="expand" @edge-click="selectEdge"
       @edge-update-start="startMove" @edge-update="previewMove" @connect-start="startConnection" @connect-end="endConnection" @connect="connect" @node-drag-stop="position">
-      <template #node-component="nodeProps"><ComponentNode v-bind="nodeProps" @port-hover="message => connectionFeedback = message" @input-select="inspectInput" @edit-component="store.editComponent" @open-subsystem="store.openSubsystem" @public-port-select="inspectPublicPort" /></template>
+      <template #node-component="nodeProps"><ComponentNode v-bind="nodeProps" @draft-change="draftChange = $event" @port-hover="message => connectionFeedback = message" @input-select="inspectInput" @edit-component="store.editComponent" @open-subsystem="store.openSubsystem" @public-port-select="inspectPublicPort" /></template>
       <Background :gap="24" pattern-color="#c8d5e5" /><MiniMap pannable zoomable /><Controls />
     </VueFlow>
-    <p class="graph-caption">{{ Object.keys(store.project.documents[store.project.model]?.value?.components || {}).length }} components · {{ Object.keys(model?.subsystems || {}).length }} subsystems · {{ model?.subscriptions?.length || 0 }} subscriptions · {{ selectedComponents.length }} components selected · {{ selectedGroups.length }} groups selected · Shift/Ctrl/Cmd + click to select multiple · Shift + drag to select an area · drag between ports to connect</p>
+    <p v-if="!showDraftChanges" class="graph-caption">{{ Object.keys(store.project.documents[store.project.model]?.value?.components || {}).length }} components · {{ Object.keys(model?.subsystems || {}).length }} subsystems · {{ model?.subscriptions?.length || 0 }} subscriptions · {{ selectedComponents.length }} components selected · {{ selectedGroups.length }} groups selected · Shift/Ctrl/Cmd + click to select multiple · Shift + drag to select an area · drag between ports to connect</p>
     </div>
   </div>
 </template>

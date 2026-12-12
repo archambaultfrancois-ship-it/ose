@@ -7,15 +7,22 @@ import re
 from ose.modeling.composition import definition, resolve
 from ose.modeling.model import unique_pairs
 
-from .json_source import JsonSource, dump, loads
+from .json_source import JsonSource, dump, loads, web
 
 
-def read(project, path, *, version=1):
+def read(project, path, *, version=1, saved=False):
     path = project.resolve(path)
-    doc = project.document(project.key(path))
-    if len(doc.text.encode()) > 1024 * 1024:
+    key = project.key(path)
+    if saved:
+        doc = project.documents.get(key)
+        if doc is None or doc.baseline is None:
+            raise ValueError(f'No saved source for {key}')
+        data = doc.baseline
+    else:
+        data = project.document(key).text.encode()
+    if len(data) > 1024 * 1024:
         raise ValueError('configuration exceeds 1 MiB')
-    value = json.loads(doc.text, object_pairs_hook=unique_pairs)
+    value = json.loads(data.decode(), object_pairs_hook=unique_pairs)
     if not isinstance(value, dict) or type(value.get('version')) is not int or value['version'] != version:
         raise ValueError(f'{project.key(path)}: expected a version {version} document')
     return value
@@ -165,6 +172,47 @@ def schema_token(project, path):
     return os.path.relpath(path, base)
 
 
+def interface_ports(project, flat, metadata, interface):
+    ports = {'bindings': {}}
+    for direction in ('inputs', 'outputs'):
+        ports[direction] = {}
+        bindings = ports['bindings'][direction] = {}
+        for alias, endpoint in interface[direction].items():
+            component, port = endpoint.split('.')
+            desc = deepcopy(flat['components'][component][direction][port])
+            desc['schema'] = schema_token(project, desc['schema'])
+            ports[direction][alias] = desc
+            bindings[alias] = '.'.join([*metadata['components'][component]['path'], port])
+    return ports
+
+
+def graph_baseline(project, model_key, deployment_key):
+    """Project the last saved model for review without swapping the live draft."""
+    doc = project.document(model_key)
+    if doc.role != 'model':
+        raise ValueError('Choose an application model')
+    if doc.baseline is None:
+        return {'model': {'version': 2}, 'subsystems': {}}
+    original = loads(doc.baseline.decode())
+    if not isinstance(original, dict) or type(original.get('version')) is not int or original['version'] != 2:
+        raise ValueError('The saved model must use version 2 to compare the graph')
+    ports = {}
+    if original.get('subsystems'):
+        deployments = project.model_contexts.get(model_key, {}).get('deployments', [])
+        candidates = ([deployment_key] if deployment_key in deployments else []) + deployments
+        selected = next((key for key in candidates if project.documents[key].baseline is not None), None)
+        if selected is None:
+            raise ValueError('The saved composition needs a saved deployment for comparison')
+        try:
+            flat, _, metadata, _ = resolve(doc.path, project.documents[selected].path,
+                                           loader=lambda path, version=1: read(project, path, version=version, saved=True))
+            ports = {name: interface_ports(project, flat, metadata, entry['interface'])
+                     for name, entry in metadata['instances'].items() if name in original['subsystems']}
+        except (OSError, KeyError, TypeError, AttributeError) as error:
+            raise ValueError(f'Cannot resolve the saved composition: {error}') from error
+    return web({'model': original, 'subsystems': ports})
+
+
 def port_projection(project):
     result, errors = {}, []
     for key, context in project.model_contexts.items():
@@ -184,13 +232,7 @@ def port_projection(project):
                 path, _ = definition(project.document(key).path.parent / instance['source'],
                                      loader=lambda path, version=1: read(project, path, version=version))
                 item = dict(definition=project.key(path), **project.subsystem_definitions[project.key(path)])
-                for direction in ('inputs', 'outputs'):
-                    item[direction] = {}
-                    for alias, endpoint in metadata['instances'][name]['interface'][direction].items():
-                        component, port = endpoint.split('.')
-                        desc = deepcopy(flat['components'][component][direction][port])
-                        desc['schema'] = schema_token(project, desc['schema'])
-                        item[direction][alias] = desc
+                item.update(interface_ports(project, flat, metadata, metadata['instances'][name]['interface']))
                 result[key][name] = item
         except (ValueError, OSError, KeyError, TypeError, AttributeError) as exception:
             errors.append(dict(severity='error', origin='composition', file=key, message=str(exception)))

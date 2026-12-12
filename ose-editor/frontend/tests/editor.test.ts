@@ -11,6 +11,31 @@ import App from '../src/App.vue'
 import ReceptionView from '../src/components/ReceptionView.vue'
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
+it('opens the project starter and previews independently chosen languages', async () => {
+  const pinia = createPinia(); setActivePinia(pinia)
+  const store = useProject()
+  store.project = { model: 'model.json', name: 'fresh-application', revision: 'r1', documents: {}, workspace: {},
+    starter_languages: { python: 'Python', c: 'C', rust: 'Rust', java: 'Java', ada: 'Ada' } }
+  const command = vi.spyOn(store, 'command').mockResolvedValue(undefined)
+  const wrapper = mount(App, { global: { plugins: [pinia, [PrimeVue, { unstyled: true }]] } })
+  try {
+    expect(wrapper.get('h1').text()).toBe('New project')
+    const [producer, receiver] = wrapper.findAll('select')
+    expect(producer.findAll('option')).toHaveLength(5)
+    expect(receiver.findAll('option')).toHaveLength(5)
+    await producer.setValue('rust')
+    await receiver.setValue('java')
+    await wrapper.get('form').trigger('submit')
+    expect(command).toHaveBeenLastCalledWith({
+      action: 'initialize_project', preset: 'example', producer: 'rust', receiver: 'java',
+    })
+    await wrapper.get('input[value="blank"]').setValue(true)
+    expect(wrapper.find('select').exists()).toBe(false)
+    await wrapper.get('form').trigger('submit')
+    expect(command).toHaveBeenLastCalledWith({ action: 'initialize_project', preset: 'blank' })
+  } finally { wrapper.unmount() }
+})
+
 const model = {
   version: 2,
   components: {

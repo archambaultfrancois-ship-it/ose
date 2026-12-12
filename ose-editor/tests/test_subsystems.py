@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from ose.modeling.validation import validate_graph
 from ose_editor.project import Project
-from ose_editor.subsystems import flatten
+from ose_editor.subsystems import flatten, graph_baseline
 from ose_editor.validation import Validator
 
 
@@ -41,6 +41,19 @@ class SubsystemTests(unittest.TestCase):
         before = {key: doc.path.read_bytes() for key, doc in self.project.documents.items()}
         self.project.save(self.project.revision)
         self.assertEqual(before, {key: doc.path.read_bytes() for key, doc in self.project.documents.items()})
+
+    def test_graph_baseline_keeps_saved_bindings_until_save(self):
+        baseline = graph_baseline(self.project, 'model.json', self.project.selected_deployment)
+        bindings = baseline['subsystems']['monitoring']['bindings']['inputs']
+        self.assertEqual(bindings['measurements'], 'monitoring.detection.processor.input')
+        self.command(dict(action='rename', model='detection/model.json', kind='component',
+                          old='processor', name='detector'))
+        self.assertEqual(graph_baseline(self.project, 'model.json', self.project.selected_deployment), baseline)
+        projected = self.project.projection()['subsystems']['model.json']['monitoring']['bindings']['inputs']
+        self.assertEqual(projected['measurements'], 'monitoring.detection.detector.input')
+        self.project.save(self.project.revision)
+        saved = graph_baseline(self.project, 'model.json', self.project.selected_deployment)
+        self.assertEqual(saved['subsystems']['monitoring']['bindings']['inputs'], projected)
 
     def test_instance_creation_preview_and_undo_do_not_change_other_instances(self):
         command = dict(action='instantiate_subsystem', name='backup', source='monitoring/subsystem.json')

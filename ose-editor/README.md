@@ -71,7 +71,12 @@ explicit deployment options the editor reopens registered profiles or discovers
 remain, discovery runs again, so replacing split deployments with a single
 `deployment.json` does not block startup. Explicit `--deployment` paths must
 exist unless `--create` is supplied. `--create` starts model/deployment drafts in an
-existing directory. Missing schema inputs remain visible as draft errors.
+existing directory. With a new model and deployment, **New project** offers a
+blank project with a SDL schema or a runnable tick example. Choose Python, C,
+Rust, Java or Ada separately for the timer producer and the receiver.
+**Preview project files** shows the model, deployment, schema and example
+handlers before applying them to the draft. The handlers open in **Sources**.
+Save, then follow **Run the example** with the chosen toolchains installed.
 
 The existing compiled frontend is included. To rebuild it, use Node.js 22.12+
 or 24 and `make frontend-editor`.
@@ -218,6 +223,13 @@ including ports hidden inside groups and external topics. A completed drag opens
 the same form. Enter a subscription ID and choose **Preview connection** to review
 the source diff before applying the undoable change. Existing incoming connections
 do not prevent another producer; the destination's shared reception is inherited.
+Enable **Draft changes** in the graph toolbar to compare the applied draft with
+the last save. Green marks additions, purple marks modifications and red dashes
+mark removals. The review shows removed components, ports and subscriptions,
+including changes inside folded visual groups. Click a colored item to see its
+saved and draft values. Source text enters the comparison after it is applied
+to the draft.
+
 To move one end of a subscription, select the link and drag its round handle
 to another port. The editor checks the SDL contract and opens an undoable
 preview. The link keeps its ID and deployment settings. Moving to an input
