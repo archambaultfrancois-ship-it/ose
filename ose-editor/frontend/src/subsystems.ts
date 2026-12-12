@@ -1,3 +1,32 @@
+export type PortDirection = 'inputs' | 'outputs'
+export type PortStep = { endpoint: string; owner: string; port: string; kind: 'component' | 'subsystem' }
+
+/** Follow authored interface aliases one instance at a time. */
+export function tracePort(project: any, endpoint: string, direction: PortDirection): PortStep[] {
+  const steps: PortStep[] = [], visited = new Set<string>()
+  let modelKey = project.model
+  while (modelKey && !visited.has(modelKey)) {
+    visited.add(modelKey)
+    const document = project.documents[modelKey]
+    if (!document || document.stale || document.value?.version !== 2 || typeof endpoint !== 'string') break
+    const [owner, port, extra] = endpoint.split('.')
+    if (!owner || !port || extra !== undefined) break
+    if (document.value.components?.[owner]?.[direction]?.[port]) {
+      steps.push({ endpoint, owner, port, kind: 'component' })
+      break
+    }
+    if (!document.value.subsystems?.[owner]) break
+    steps.push({ endpoint, owner, port, kind: 'subsystem' })
+    const instance = project.subsystems?.[modelKey]?.[owner]
+    if (!instance) break
+    const definition = project.documents[instance.definition]
+    if (!definition || definition.stale) break
+    endpoint = definition.value?.interface?.[direction]?.[port]?.[direction === 'inputs' ? 'to' : 'from']
+    modelKey = instance.model
+  }
+  return steps
+}
+
 /** A graph projection of public interfaces; source model documents stay unchanged. */
 export function graphModel(project: any): any {
   const model = project?.documents?.[project.model]?.value

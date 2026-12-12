@@ -92,6 +92,44 @@ class ProjectTests(unittest.TestCase):
         self.project.undo(self.project.revision)
         self.assertEqual(self.project.snapshot(), before)
 
+    def test_move_subscription_inherits_reception_and_keeps_delivery_and_identity(self):
+        index = next(i for i, sub in enumerate(self.model()['subscriptions']) if sub['id'] == 'signal_2')
+        self.command({'action': 'set', 'file': self.project.model,
+                      'path': ['subscriptions', str(index), 'qos', 'capacity'], 'literal': '16'})
+        before = self.project.snapshot()
+        original = self.model()['subscriptions'][0]
+        schema = self.model()['schemas']
+        self.project.last_validation = dict(revision=self.project.revision, connection_contracts=[
+            dict(root='SignalBlock', publisher_schema=schema, consumer_schema=schema, compatible=True)])
+
+        change = self.command(dict(action='move_subscription', subscription='signal_1', to='analyzer_2.input'))
+        self.assertEqual([item['file'] for item in change['changes']], [self.project.model])
+        self.assertEqual(self.model()['subscriptions'][0],
+                         {**original, 'to': 'analyzer_2.input',
+                          'qos': {**original['qos'], 'capacity': 16, 'wait_timeout_ms': 100}})
+        self.project.undo(self.project.revision)
+        self.assertEqual(self.project.snapshot(), before)
+
+    def test_move_publisher_to_external_topic_checks_existing_routes(self):
+        self.command({'action': 'set', 'file': self.project.model,
+                      'path': ['external_topics'], 'literal': '{"test.signal":{"root":"SignalBlock"}}'})
+        command = dict(action='move_subscription', subscription='signal_1', from_topic='test.signal')
+        before = self.project.snapshot()
+        schema = self.model()['schemas']
+        report = dict(root='SignalBlock', publisher_schema=schema, consumer_schema=schema, compatible=True)
+        self.project.last_validation = dict(revision=self.project.revision, connection_contracts=[report])
+        with self.assertRaisesRegex(ValueError, 'require broker routing'):
+            self.project.prepare(command, self.project.revision)
+        self.assertEqual(self.project.snapshot(), before)
+
+        self.command({'action': 'set', 'file': 'deployment.cluster.json',
+                      'path': ['subscriptions', 'signal_1', 'routing'], 'literal': '"broker"'})
+        self.project.last_validation = dict(revision=self.project.revision, connection_contracts=[report])
+        original = self.model()['subscriptions'][0]
+        self.command(command)
+        self.assertEqual(self.model()['subscriptions'][0],
+                         {key: value for key, value in {**original, 'from_topic': 'test.signal'}.items() if key != 'from'})
+
     def test_duplicate_subscription_copies_qos_and_deployments_and_is_undoable(self):
         self.command({'action': 'set', 'file': self.project.model,
                       'path': ['components', 'analyzer_2', 'inputs', 'copy'],

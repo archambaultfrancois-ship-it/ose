@@ -91,6 +91,11 @@ remain at their original locations. **Validate** resolves the entire unsaved
 composition without running application code. Dependencies outside the project
 must be configured with `--source-root`.
 
+Select a connection that crosses a subsystem boundary, or click a public port
+name, to see the sequence of interface aliases and the internal component port.
+Click any step to open its instance or inspect the final input or output. The
+subsystem breadcrumbs retain the instance path when definitions are shared.
+
 Try this from `ose/examples/subsystems` with the checkout environment prepared:
 
 ```sh
@@ -213,6 +218,11 @@ including ports hidden inside groups and external topics. A completed drag opens
 the same form. Enter a subscription ID and choose **Preview connection** to review
 the source diff before applying the undoable change. Existing incoming connections
 do not prevent another producer; the destination's shared reception is inherited.
+To move one end of a subscription, select the link and drag its round handle
+to another port. The editor checks the SDL contract and opens an undoable
+preview. The link keeps its ID and deployment settings. Moving to an input
+with other publishers adopts that input's shared reception settings.
+
 Select a subscription in the graph and choose **Insert component** to route it
 through an existing component's message input and output. The form shows both
 links and their reception policies. **Check SDL contracts** validates the current

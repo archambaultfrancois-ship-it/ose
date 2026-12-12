@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import PrimeVue from 'primevue/config'
-import { VueFlow } from '@vue-flow/core'
+import { VueFlow, type VueFlowStore } from '@vue-flow/core'
 import GraphView from '../src/components/GraphView.vue'
 import { assessConnection, publishers } from '../src/connections'
 import { useProject } from '../src/store'
@@ -79,6 +79,40 @@ async function graph() {
 }
 
 describe('assisted graph connections', () => {
+  it.each([
+    ['source', 'ambient.topic', { from_topic: 'ambient.topic' }],
+    ['target', 'source.feedback', { to: 'source.feedback' }],
+  ])('previews a mouse drag of the %s end without moving the draft edge', async (end, destination, change) => {
+    const { store, command, flow } = await graph()
+    store.select('model.json', ['subscriptions', '0'])
+    const validation = vi.spyOn(store, 'validate').mockImplementation(async () => {
+      store.project.validation = { revision: 'r1', connection_contracts: [report(), { ...report(), consumer_schema: 'schemas' }] }
+    })
+    // happy-dom does not lay out the graph. Supply measured node and port bounds.
+    const graphStore = flow.vm.$.exposed as VueFlowStore
+    for (const element of wrapper!.findAll('.vue-flow__node')) {
+      const node = graphStore.findNode(element.attributes('data-id'))!
+      node.dimensions = { width: 160, height: 100 }
+      for (const type of ['source', 'target'] as const) {
+        node.handleBounds[type] = element.findAll('.vue-flow__handle.' + type).map(handle => ({
+          id: handle.attributes('data-handleid'), nodeId: node.id, type, position: handle.attributes('data-handlepos') as any,
+          x: type === 'source' ? 160 : 0, y: 40, width: 8, height: 8,
+        }))
+      }
+    }
+    await flushPromises()
+    const anchor = wrapper!.get('.vue-flow__edgeupdater-' + end)
+    const handle = wrapper!.get(`[data-handleid="${destination}"]`)
+    vi.spyOn(document, 'elementFromPoint').mockReturnValue(handle.element)
+    await anchor.trigger('mousedown', { button: 0 })
+    document.dispatchEvent(new MouseEvent('mousemove', { clientX: 120, clientY: 40 }))
+    document.dispatchEvent(new MouseEvent('mouseup', { clientX: 120, clientY: 40 }))
+    await flushPromises()
+
+    expect(validation).toHaveBeenCalledOnce()
+    expect(command).toHaveBeenCalledExactlyOnceWith({ action: 'move_subscription', subscription: 'existing', ...change })
+    expect(store.project.documents['model.json'].value.subscriptions[0]).toMatchObject({ from: 'source.out', to: 'compute.input' })
+  })
   it('checks both legs before previewing insertion on the selected link', async () => {
     const { store, command } = await graph()
     const model = store.project.documents['model.json'].value
