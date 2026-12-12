@@ -156,7 +156,7 @@ events and 64 MiB of encoded input envelopes are accepted per case. Event orderi
 uses existing simulation ordering, including its parameter-update rules.
 
 Expectations contain `{version: 1, assertions: [...]}` with a nonempty list.
-Each assertion accepts:
+For an absolute-window assertion, use the following fields.
 
 | Field | Meaning |
 | --- | --- |
@@ -170,8 +170,25 @@ Each assertion accepts:
 
 Without an explicit count bound, `value` requires at least one matching message.
 `sequence` verifies all observed messages in the window in order. A `value` count
-counts matching messages; omit `value` when counting all messages. Every assertion
-must specify a count bound, `value` or `sequence`. All assertions must pass.
+counts matching messages; omit `value` when counting all messages. An absolute-window
+assertion requires a count bound, `value` or `sequence`. All assertions must pass.
+
+The [threshold example](../examples/subsystems/detection/tests/threshold/expectations.json)
+uses a correlated assertion to require a response within 50 ms of each matching input.
+
+| Field | Meaning |
+| --- | --- |
+| `trigger` | Selects a scenario `input` at injection time or a collected `output` at reception time. |
+| `response` | Selects a collected `output` distinct from the trigger output. |
+| `within` | Positive delay in simulated seconds. The trigger time and deadline are inclusive. |
+| `correlate` | Maps trigger fields to response fields, such as `{"sensor.id": "sensor_id"}`. Dotted paths select nested fields. |
+
+Both selectors accept a partial `value` filter over decoded SDL values. Each
+trigger takes the earliest unused response with equal scalar keys in its window.
+A missing or nonscalar key fails a trigger or excludes a response. An assertion
+requires at least one trigger. Its failure report identifies the trigger time,
+key and deadline when available. It distinguishes missing responses, unused
+late responses and windows that reach or exceed the simulation end.
 
 Collectors are actual CH/2 processes. Their FIFO holds 10000 messages; each file
 allows at most 10000 messages and 16 MiB. The assembled collection allows at most
@@ -213,5 +230,4 @@ can navigate instance scopes while retaining runtime identities, diagnostics and
 crossing links. Rebuild older plans to obtain this metadata.
 
 Filesystem dependencies and simulation harnesses remain the initial packaging
-and test scope. Remote package locking and reactive temporal assertion syntax
-are subsequent work.
+and test scope. Remote package locking is subsequent work.

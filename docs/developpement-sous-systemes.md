@@ -115,9 +115,9 @@ Pour une détection qui publie seulement au-dessus du seuil :
 
 Les fenêtres sont **[from, until)** : début inclus, fin exclue. Les vérifications
 peuvent compter les messages, rechercher des champs, vérifier une séquence et
-appliquer une tolérance numérique. Le premier lot exprime les délais par fenêtres
-absolues du scénario ; il ne fournit pas encore de langage de corrélation entre
-événements.
+appliquer une tolérance numérique. Pour vérifier le temps de réponse à une
+injection ou à une sortie, utilisez une
+[assertion corrélée](../ose/docs/subsystems.md#scenario-and-assertions).
 
 Pour explorer sans vérifier d'attentes :
 

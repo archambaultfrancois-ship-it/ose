@@ -155,14 +155,16 @@ def case_files(assembly, name, *, verify=True):
         if 'expectations' not in case:
             raise ValueError('test requires expectations; use run for observation only')
         expectations = load(document_path(assembly['base'], case['expectations']))
-        assertions.validate(expectations, assembly['outputs'], scenario['duration'])
+        assertions.validate(expectations, assembly['outputs'], scenario['duration'],
+                            inputs=assembly['inputs'])
     return scenario, expectations
 
 
-def prepare_scenario(assembly, scenario, directory):
+def prepare_scenario(assembly, scenario, directory, *, input_records=None):
     from ose.codec.sdl2 import SDL2
     from ose.delivery.messages import validate_app_id
     codec = SDL2(assembly['plan']['sdl_root'])
+    input_records = {} if input_records is None else input_records
     events, size = [], 0
     for index, event in enumerate(scenario['events']):
         if 'parameter' in event:
@@ -171,9 +173,11 @@ def prepare_scenario(assembly, scenario, directory):
             Values(codec.api, desc['catalogue'], desc['root']).encode(event['value'])
             events.append(dict(at=event['at'], parameter=key, value=event['value']))
             continue
-        topic = assembly['inputs'][event['input']]
+        alias = event['input']
+        topic = assembly['inputs'][alias]
         desc = assembly['plan']['external_topics'][topic]
-        payload = Values(codec.api, desc['catalogue'], desc['root']).encode(event['value'])
+        values = Values(codec.api, desc['catalogue'], desc['root'])
+        payload = values.encode(event['value'])
         body = codec.wrap(desc['catalogue'], payload)
         size += len(body)
         if size > 64 * 1024 * 1024:
@@ -184,6 +188,9 @@ def prepare_scenario(assembly, scenario, directory):
         if 'app_id' in event:
             item['app_id'] = validate_app_id(event['app_id'])
         events.append(item)
+        if alias in input_records:
+            input_records[alias].append(
+                dict(time_ns=seconds_ns(event['at']), value=values.decode(payload)))
     return write_json(directory / 'scenario.json', dict(version=1, events=events))
 
 
@@ -192,7 +199,9 @@ def execute_case(target, profile, case, destination, sdl_root, *, workers=1, ver
     directory = Path(destination).resolve() / ('case-' + uuid.uuid4().hex)
     assembly = assemble(target, profile, directory, sdl_root, execution_profile=execution_profile)
     scenario, expectations = case_files(assembly, case, verify=verify)
-    scenario_path = prepare_scenario(assembly, scenario, directory)
+    triggers = [assertion.get('trigger', {}) for assertion in expectations['assertions']] if verify else []
+    input_records = {trigger['input']: [] for trigger in triggers if 'input' in trigger}
+    scenario_path = prepare_scenario(assembly, scenario, directory, input_records=input_records)
     if assembly['plan'].get('execution', 'local') != 'local':
         raise ValueError('subsystem tests require a local deployment; use --profile local')
     result = dict(case=case, integration_profile=profile, directory=str(directory), status='error')
@@ -230,7 +239,8 @@ def execute_case(target, profile, case, destination, sdl_root, *, workers=1, ver
             name = identifier((alias,), 'collector')
             if summary['inputs'][name]['input']['depth']:
                 raise RuntimeError('incomplete collection: collector still has queued messages')
-        verdicts = assertions.evaluate(expectations, records, assembly['outputs'], scenario['duration']) if verify else []
+        verdicts = (assertions.evaluate(expectations, records, assembly['outputs'], scenario['duration'],
+                                        input_records=input_records) if verify else [])
         result.update(status='passed' if all(r['passed'] for r in verdicts) else 'failed',
                       assertions=verdicts, summary=summary)
     except (ValueError, RuntimeError, OSError, EOFError) as error:
