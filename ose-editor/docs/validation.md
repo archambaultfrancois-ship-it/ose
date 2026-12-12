@@ -79,6 +79,17 @@ unsaved rename, validation and save through the installed HTTP service.
 
 ## Executable checks
 
+Simulation integration is covered by `tests/test_simulation.py` through the
+HTTP API and real OSE CLI subprocesses. Checks include a saved Python example,
+reruns and archived trace downloads, build diagnostics, invalid launch inputs,
+external source conflicts, draft edits during a run, blocked-callback
+cancellation, save locking and editor shutdown during a build. Shutdown checks
+also verify that the process exits and the project writer lock can be reopened.
+`frontend/tests/simulation.test.ts` checks local deployment selection, unsaved
+source blocking, duration submission, cancellation and continued polling after
+closing and reopening the panel. These component tests do not qualify desktop
+browser rendering or pointer interaction.
+
 | Layer | Command | Scope |
 | --- | --- | --- |
 | Python service/source integration | `make test-editor` or `make -C ose-editor test-python` with prepared Python dependencies | Source fidelity, exact values, compound changes, undo/redo, disk conflicts/recovery, API auth/origins, unsaved CLI validation, exports and representative workload |

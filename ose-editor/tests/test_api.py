@@ -82,7 +82,7 @@ class ApiTests(unittest.TestCase):
         capabilities = self.get('capabilities').json()
         self.assertEqual(capabilities['model_version'], 2)
         self.assertEqual(capabilities['model_versions'], [2])
-        self.assertFalse(capabilities['business_code_execution'])
+        self.assertTrue(capabilities['business_code_execution'])
         self.assertIn('sdl', capabilities['formats'])
 
     def test_validation_rejects_legacy_application_versions(self):
@@ -176,7 +176,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(result['status'], 'failed')
         self.assertIn('UnknownType', result['diagnostics'][0]['message'])
 
-    def test_application_build_commands_and_handlers_are_never_executed(self):
+    def test_validation_does_not_execute_build_commands_or_handlers(self):
         marker = self.root / 'must-not-exist'
         command = '["' + str(Path(__import__('sys').executable)) + '", "-c", "open(\'' + str(marker) + '\',\'w\').write(\'executed\')"]'
         state = self.command({'action': 'set', 'file': 'deployment.local.json', 'path': ['components', 'sensor_1', 'build'], 'literal': '[' + command + ']'})

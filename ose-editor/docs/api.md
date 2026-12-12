@@ -123,6 +123,25 @@ process group. Results for an older project revision are marked stale.
 Temporary generation does not compile application handlers or run deployment
 commands. It leaves application sources and ordinary build directories intact.
 
+## Simulation
+
+`POST /simulation` accepts `{revision, deployment, duration}` and returns HTTP
+202 with the run state. It requires saved sources, a registered local deployment
+and a positive duration in simulated seconds. A run builds and executes the
+saved application in a dedicated directory under `.ose-editor/simulations/`.
+One run can be active per project. Source saves resume after the run terminates.
+
+`GET /simulation` returns the latest run or null. The response includes the
+saved revision, phase, recent logs and any result or error.
+`DELETE /simulation/ID` requests cancellation.
+`GET /simulation/ID/trace` streams the JSONL trace once it is closed.
+
+Starting with unsaved sources, an outdated revision, externally changed saved
+files or an active run returns HTTP 409. Invalid durations and unregistered or
+non-local deployments return HTTP 422. Draft edits remain available during a
+run; saving and downloading its active trace return HTTP 409. Shutting down the
+editor stops the build or simulation before releasing the project lock.
+
 ## Save and recovery
 
 `POST /save` accepts `{revision, allow_invalid?: false}`. Known syntax/validation

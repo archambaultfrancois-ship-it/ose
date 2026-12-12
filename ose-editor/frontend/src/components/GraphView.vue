@@ -19,6 +19,7 @@ import { draftTopology, type DraftChange } from '../draft-changes'
 import { layoutGraph } from '../layout'
 import { assessConnection, inputs, publishers, statusLabel, type Publisher } from '../connections'
 const props = defineProps<{ navigationRequest?: number }>()
+defineEmits<{ simulate: [] }>()
 const store = useProject(), nodes = ref<any[]>([]), edges = ref<any[]>([]), search = ref(''), labels = ref(true), scope = ref('all'), layoutBusy = ref(false)
 const elements = computed<Elements>({
   get: () => [...nodes.value, ...edges.value],
@@ -313,6 +314,7 @@ onBeforeUnmount(() => worker.terminate())
     <SubsystemTools v-if="!showDraftChanges" :selected="selectedComponents" />
     <div class="graph-toolbar">
       <InputText v-model="search" placeholder="Find a component…" aria-label="Find a component" />
+      <Button label="Simulate" severity="secondary" :disabled="!!store.pending" @click="$emit('simulate')" />
       <Button v-if="!showDraftChanges" ref="connectButton" label="Connect ports" severity="secondary" :disabled="!!store.pending" @click="openAssistant()" />
       <Button v-if="!showDraftChanges" label="Auto layout" severity="secondary" :loading="layoutBusy" @click="layout" />
       <label v-if="model?.version === 2" class="inline"><input type="checkbox" v-model="showDraftChanges" aria-label="Draft changes"> Draft changes</label>

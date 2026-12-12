@@ -7,23 +7,28 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__
 from .project import Conflict
+from .simulation import SimulationRunner
 from .validation import Validator
 
 
 def create_app(project, sdl_root, token=None):
     project.sdl_root = Path(sdl_root).resolve()
     validator = Validator(project, sdl_root)
+    simulation = SimulationRunner(project, sdl_root)
 
     @asynccontextmanager
     async def lifespan(app):
-        yield
-        validator.close()
-        project.close()
+        try:
+            yield
+        finally:
+            simulation.close()
+            validator.close()
+            project.close()
 
     app = FastAPI(title='OSE Model Editor', version=__version__, docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.token = token
@@ -90,7 +95,7 @@ def create_app(project, sdl_root, token=None):
         return {'editor': __version__, 'ose': engine, 'model_version': 2, 'model_versions': [2], 'sdl': 'SDL2/source-v1', 'sdl_root': str(validator.sdl_root),
                 'coverage': json.loads(coverage.read_text()) if coverage.exists() else [],
                 'formats': ['json', 'sdl', 'yaml', 'xsd'], 'validation': True, 'subsystems': True,
-                'business_code_execution': False}
+                'business_code_execution': True}
 
     @app.get('/api/v1/document')
     def document(file: str):
@@ -128,7 +133,26 @@ def create_app(project, sdl_root, token=None):
 
     @app.post('/api/v1/save')
     def save(body: dict):
-        return project.save(body['revision'], body.get('allow_invalid', False))
+        with project.mutex:
+            simulation.check_save()
+            return project.save(body['revision'], body.get('allow_invalid', False))
+
+    @app.get('/api/v1/simulation')
+    def simulation_status():
+        return simulation.snapshot()
+
+    @app.post('/api/v1/simulation', status_code=202)
+    def start_simulation(body: dict):
+        return simulation.start(body['revision'], body.get('deployment'), body.get('duration'))
+
+    @app.delete('/api/v1/simulation/{identifier}')
+    def stop_simulation(identifier: str):
+        return simulation.cancel(identifier)
+
+    @app.get('/api/v1/simulation/{identifier}/trace')
+    def download_trace(identifier: str):
+        return FileResponse(simulation.trace_path(identifier), media_type='application/x-ndjson',
+                            filename=f'simulation-{identifier}.jsonl')
 
     @app.post('/api/v1/recovery')
     def recover(body: dict):
