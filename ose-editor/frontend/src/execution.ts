@@ -19,6 +19,14 @@ export function inputLabel(desc: any): string {
   return inputMode(desc) === 'pull' ? 'Pull · passive' : 'Push' + (desc.timeout !== undefined ? ' · timeout ' + scalarText(desc.timeout) + ' s' : '')
 }
 
+export function activationBadges(desc: any) {
+  if (inputKind(desc) === 'timer') return [{ kind: 'timer', label: 'Timer · ' + inputLabel(desc) }]
+  const events = inputEvents(desc)
+  if (!events.length) return [{ kind: 'pull', label: 'Pull · passive' }]
+  return events.map(event => event === 'message' ? { kind: 'callback', label: 'Callback' }
+    : { kind: 'timeout', label: 'Timeout · ' + scalarText(desc.timeout) + ' s' })
+}
+
 // UI guidance only. The Python activation validator remains authoritative.
 export function activationCycle(model: any): string[] | null {
   const graph = new Map<string, Set<string>>()

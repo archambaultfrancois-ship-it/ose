@@ -21,7 +21,8 @@ import { topology, downstream, nodeSize, type LinkStyle } from '../graph'
 import { layoutGraph, layoutPositions, type FrameLayout } from '../layout'
 import { draftTopology, type DraftChange } from '../draft-changes'
 import { assessConnection, inputs, publishers, statusLabel, type Publisher } from '../connections'
-defineEmits<{ 'add-component': []; simulate: [] }>()
+import type { HandlerTarget } from '../source-location'
+const emit = defineEmits<{ 'add-component': []; simulate: []; 'open-handler': [target: HandlerTarget] }>()
 const props = defineProps<{ navigationRequest?: number }>()
 const store = useProject(), nodes = ref<any[]>([]), edges = ref<any[]>([]), search = ref(''), labels = ref(true), scope = ref('all'), layoutBusy = ref(false)
 const linkStyle = ref<LinkStyle>('default')
@@ -124,7 +125,7 @@ let graphInspection: typeof store.selection = null
 let graphRevision = 0
 const worker = new Worker(new URL('../layout.worker.ts', import.meta.url), { type: 'module' })
 watch(() => store.project?.revision, () => { connectionFeedback.value = '' })
-watch(() => [store.project?.model, store.project?.revision, store.project?.validation, labels.value, search.value, scope.value, linkStyle.value, showActivations.value, store.selection, drag.value, store.busy, store.pending, showDraftChanges.value, savedGraph.value, expandedSubsystems.value], async () => {
+watch(() => [displayModel.value, store.project?.revision, store.project?.validation, labels.value, search.value, scope.value, linkStyle.value, showActivations.value, store.selection, drag.value, store.busy, store.pending, showDraftChanges.value, savedGraph.value], async () => {
   const revision = ++graphRevision
   const graph = showDraftChanges.value && savedGraph.value
     ? draftTopology(model.value, savedGraph.value, store.project.workspace, labels.value, linkStyle.value, showActivations.value)
@@ -478,7 +479,7 @@ onBeforeUnmount(() => worker.terminate())
       <template #edge-straight="edgeProps"><AutomaticEdge v-bind="edgeProps" :nodes="routingNodes" /></template>
       <template #edge-smoothstep="edgeProps"><AutomaticEdge v-bind="edgeProps" :nodes="routingNodes" /></template>
       <template #node-subsystem-frame="nodeProps"><SubsystemFrame v-bind="nodeProps" @resize="resizeFrame" /></template>
-      <template #node-component="nodeProps"><ComponentNode v-bind="nodeProps" @draft-change="draftChange = $event" @public-port-select="inspectPublicPort" @port-hover="message => connectionFeedback = message" @input-select="inspectInput" @edit-component="editComponent" @open-subsystem="openDefinition" /></template>
+      <template #node-component="nodeProps"><ComponentNode v-bind="nodeProps" @draft-change="draftChange = $event" @public-port-select="inspectPublicPort" @port-hover="message => connectionFeedback = message" @input-select="inspectInput" @edit-component="editComponent" @open-subsystem="openDefinition" @open-handler="emit('open-handler', $event)" /></template>
       <Background :gap="24" pattern-color="#c8d5e5" /><MiniMap pannable zoomable /><Controls />
     </VueFlow>
     <p v-if="!showDraftChanges" class="graph-caption">{{ Object.keys(store.project.documents[store.project.model]?.value?.components || {}).length }} components · {{ Object.keys(model?.subsystems || {}).length }} subsystems · {{ model?.subscriptions?.length || 0 }} subscriptions · {{ selectedComponents.length }} components selected · {{ selectedGroups.length }} groups selected · Shift/Ctrl/Cmd + click to select multiple · Shift + drag to select an area · drag between ports to connect</p>

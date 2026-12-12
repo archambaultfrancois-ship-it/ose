@@ -76,11 +76,11 @@ blank project with a SDL schema or a runnable tick example. Choose Python, C,
 Rust, Java or Ada separately for the timer producer and the receiver.
 **Preview project files** shows the model, deployment, schema and example
 handlers before applying them to the draft. The handlers open in **Sources**.
-Save, then follow **Run the example** with the chosen toolchains installed.
+Save, then select **Simulate** in the graph toolbar with the chosen toolchains installed.
 
 ## Simulate a saved project
 
-Select **Simulate** in the graph toolbar or in **Run the example**. Choose a
+Select **Simulate** in the graph toolbar. Choose a
 local deployment and a duration in simulated seconds. The editor runs
 `ose build` and `ose run --mode simulated` in a separate process with the
 application's toolchains. The panel shows the saved revision, build and runtime
@@ -200,8 +200,18 @@ shared FIFO/latest reception editor. Applying it updates every incoming link in
 one previewable, undoable operation. Incompatible policies (including UDP wait)
 are rejected without partial changes. Graph ports show their link count and mode.
 
-Model v2 components show their Push, passive Pull and timer inputs. Select an
-input name on a component card to open **Input execution** in the inspector.
+Model v2 component cards distinguish Push callbacks, inactivity timeouts,
+periodic or one-shot timers, and passive Pull inputs. The badges describe the
+model configuration. Click a callback, timeout or timer badge to open its
+callback in **Sources**, or choose **Code** to open the handler for the selected
+deployment. **Validate** warns when a callback or timer has no available handler
+source in that deployment or when it cannot find the expected callback in that
+source. **Add temporary callback** previews an implementation for Python, C,
+Rust, Java or Ada handlers when the editor can locate the insertion point.
+When a configured Python handler file is missing, **Create handler** previews
+the file with temporary callbacks for its activating inputs. The generated
+callbacks log a warning and return when called. Select an
+input name to open **Input execution** in the inspector.
 Choose message/Push/Pull or timer, edit inactivity or timer settings, and select
 the allowed output activations for each event. **Message received** and
 **Timeout** have independent output lists; both may select the same outputs.

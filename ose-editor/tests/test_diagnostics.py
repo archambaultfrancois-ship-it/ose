@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from ose_editor.diagnostics import source_diagnostic
+from ose_editor.handler_callbacks import declared_callbacks
 from ose_editor.project import Project
 from ose_editor.sdl_source import SdlSource
 from ose_editor.validation import Validator
@@ -16,6 +17,18 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class DiagnosticTests(unittest.TestCase):
+    def test_handler_inspection_ignores_comments_and_recognizes_callback_names(self):
+        samples = {
+            'python': '# def on_missing(ctx, ref):\nfrom callbacks import tick as on_clock',
+            'c': 'const ComponentCallbacks component_callbacks = { /* .on_missing = tick, */ .on_clock = tick };',
+            'rust': '// fn on_missing() {}\nimpl Callbacks for Handler { fn on_clock(&mut self) {} }',
+            'java': '/* void on_missing() {} */ @Override public void on_clock(Context ctx) throws Exception {}',
+            'ada': '-- procedure On_missing(X : Integer) is\nprocedure ON_CLOCK(X : Integer) is',
+        }
+        for language, text in samples.items():
+            with self.subTest(language=language):
+                self.assertEqual(declared_callbacks(language, text), {'on_clock'})
+
     def test_json_and_sdl_locations_are_one_based_code_points(self):
         text = '{"label":"🔎", "bad": }'
         try:

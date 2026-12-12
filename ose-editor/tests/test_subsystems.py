@@ -62,6 +62,40 @@ class SubsystemTests(unittest.TestCase):
         self.project.save(self.project.revision)
         self.assertEqual(before, {key: doc.path.read_bytes() for key, doc in self.project.documents.items()})
 
+    def test_handler_sources_follow_subsystem_deployment_overrides(self):
+        state = self.project.projection()
+        contexts = state['model_contexts']
+        self.assertEqual(contexts['model.json']['profiles']['deployment.json']['handlers']['display'], 'display.py')
+        handler = contexts['detection/model.json']['profiles']['detection/deployment.json']['handlers']['processor']
+        self.assertEqual(handler, 'detection/components/processor.py')
+        self.assertEqual(state['documents'][handler]['format'], 'text')
+        alternate = 'detection/components/alternate.py'
+        (self.root / alternate).write_text('def on_input(ctx, data):\n    pass\n')
+        self.command(dict(action='deployment', model='detection/model.json', name='alternate.json', copy='detection/deployment.json'))
+        self.command(dict(action='set', file='detection/alternate.json', path=['components', 'processor', 'container', 'handler'],
+                          literal='"{project}/components/alternate.py"'))
+        self.command(dict(action='set', file='monitoring/deployment.json', path=['subsystems'],
+                          literal='{"detection":{"source":"../detection/alternate.json"}}'))
+        contexts = self.project.projection()['model_contexts']
+        self.assertEqual(contexts['monitoring/model.json']['profiles']['monitoring/deployment.json']['subsystems'],
+                         {'detection': 'detection/alternate.json'})
+        self.assertEqual(contexts['detection/model.json']['profiles']['detection/alternate.json']['handlers'],
+                         {'processor': alternate})
+        self.command(dict(action='set', file='detection/alternate.json', path=['components', 'processor', 'container', 'handler'],
+                          literal='"components/missing.py"'))
+        validator = Validator(self.project, ROOT / 'sdl')
+        self.addCleanup(validator.close)
+        with patch.object(validator.pool, 'submit') as queued:
+            job = validator.start(self.project.revision)
+        run = queued.call_args.args
+        run[0](*run[1:])
+        result = validator.snapshot(job['id'])
+        self.assertEqual(result['status'], 'passed', result)
+        warning, = result['diagnostics']
+        self.assertEqual(warning['severity'], 'warning')
+        self.assertEqual(warning['file'], 'detection/alternate.json')
+        self.assertIn('monitoring.detection.processor', warning['message'])
+
     def test_graph_baseline_keeps_saved_bindings_until_save(self):
         baseline = graph_baseline(self.project, 'model.json', self.project.selected_deployment)
         bindings = baseline['subsystems']['monitoring']['bindings']['inputs']

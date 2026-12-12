@@ -95,6 +95,19 @@ describe('subsystem authoring', () => {
     expect(graph.edges.find(edge => edge.id === 'detection.internal')).toMatchObject({ source: 'component:detection.processor', target: 'component:detection.sink' })
     expect(graph.edges.find(edge => edge.id === 'backup.internal')).toMatchObject({ source: 'component:backup.processor', target: 'component:backup.sink' })
   })
+  it('uses the handler from each expanded instance’s selected deployment', () => {
+    const project = fixture()
+    project.model_contexts['model.json'].profiles = { 'deployment.json': {
+      subsystems: { detection: 'child/detection.json', backup: 'child/deployment.json' },
+    } }
+    project.model_contexts['child/model.json'].profiles = {
+      'child/deployment.json': { handlers: { processor: 'child/common.py' } },
+      'child/detection.json': { handlers: { processor: 'child/detector.py' } },
+    }
+    const graph = topology(subsystemGraph(project, ['detection', 'backup']), project.workspace)
+    expect(graph.nodes.find(node => node.id === 'component:detection.processor')?.data.handler).toBe('child/detector.py')
+    expect(graph.nodes.find(node => node.id === 'component:backup.processor')?.data.handler).toBe('child/common.py')
+  })
   it('resolves public aliases across nested expanded groups', () => {
     const project = fixture()
     project.documents['child/model.json'].value.subsystems = { nested: { source: '../leaf/subsystem.json' } }

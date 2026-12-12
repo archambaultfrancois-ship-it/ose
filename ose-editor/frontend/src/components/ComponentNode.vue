@@ -3,9 +3,10 @@ import { computed, useId } from 'vue'
 import { Handle, Position } from '@vue-flow/core'
 import { statusLabel } from '../connections'
 import { draftStyles, type DraftChange } from '../draft-changes'
+import type { HandlerTarget } from '../source-location'
 import type { PortDirection } from '../subsystems'
 const props = defineProps<{ data: any; selected?: boolean }>()
-const emit = defineEmits<{ 'port-hover': [message: string]; 'input-select': [component: string, port: string]; 'edit-component': [component: string]; 'open-subsystem': [name: string]; 'public-port-select': [endpoint: string, direction: PortDirection]; 'draft-change': [change: DraftChange] }>()
+const emit = defineEmits<{ 'port-hover': [message: string]; 'input-select': [component: string, port: string]; 'edit-component': [component: string]; 'open-subsystem': [name: string]; 'public-port-select': [endpoint: string, direction: PortDirection]; 'draft-change': [change: DraftChange]; 'open-handler': [target: HandlerTarget] }>()
 const marker = useId()
 const component = computed(() => props.data.kind === 'component')
 const rows = computed(() => Math.max(props.data.inputs.length, props.data.outputs.length, 1))
@@ -17,11 +18,20 @@ const arrows = computed(() => (props.data.activations || []).flatMap((link: any,
   return [{ ...link, index, d: 'M 156 ' + y1 + ' C 195 ' + y1 + ', 205 ' + y2 + ', 240 ' + y2 }]
 }))
 function inspect(port: any) { emit('input-select', port.component, port.port) }
+function openHandler(port?: string) {
+  emit('open-handler', { file: props.data.handler, ...(port ? { callback: 'on_' + port } : {}) })
+}
 </script>
 <template>
   <div class="component-node" :class="[data.kind, { selected, 'execution-component': component, 'folded-subsystem': data.subsystem }]" :data-draft-change="data.change?.kind">
-    <header><span class="node-icon">{{ data.kind === 'external' ? '↗' : data.kind === 'group' ? '▣' : '◇' }}</span><strong>{{ data.name }}</strong><button v-if="data.subsystem && !data.review" class="nodrag nopan open-definition" :aria-label="'Open definition ' + data.name" title="Open definition" :disabled="data.definition?.unresolved" @click.stop="emit('open-subsystem', data.name)" @dblclick.stop>↗</button><small>{{ data.change ? draftStyles[data.change.kind as keyof typeof draftStyles].label : data.subsystem ? 'subsystem' : data.kind }}</small><button v-if="component && !data.review" class="nodrag nopan edit-component" :aria-label="'Edit component ' + data.name" title="Edit component" @click.stop="emit('edit-component', data.name)" @dblclick.stop>✎</button></header>
-    <div v-if="!data.subsystem" class="node-trigger">{{ component ? 'Per-input callbacks · ' + data.activations.length + ' activation link(s)' : data.kind === 'group' ? 'Visual group · double-click to expand' : 'External publisher' }}</div>
+    <header><span class="node-icon">{{ data.kind === 'external' ? '↗' : data.kind === 'group' ? '▣' : '◇' }}</span><strong>{{ data.name }}</strong><button v-if="data.subsystem && !data.review" class="nodrag nopan open-definition" :aria-label="'Open definition ' + data.name" title="Open definition" :disabled="data.definition?.unresolved" @click.stop="emit('open-subsystem', data.name)" @dblclick.stop>↗</button><small>{{ data.change ? draftStyles[data.change.kind as keyof typeof draftStyles].label : data.subsystem ? 'subsystem' : data.kind }}</small>
+      <button v-if="component && data.handler && !data.review" class="nodrag nopan handler-button" :aria-label="'Open handler for ' + data.name" :title="data.handler" @click.stop="openHandler()" @dblclick.stop>Code ↗</button>
+      <button v-if="component && !data.review" class="nodrag nopan edit-component" :aria-label="'Edit component ' + data.name" title="Edit component" @click.stop="emit('edit-component', data.name)" @dblclick.stop>✎</button>
+    </header>
+    <div v-if="!data.subsystem" class="node-trigger">
+      <template v-if="component">{{ data.activations.length }} activation link(s)<template v-if="!data.handler && !data.review"> · Handler source unavailable</template></template>
+      <template v-else>{{ data.kind === 'group' ? 'Visual group · double-click to expand' : 'External publisher' }}</template>
+    </div>
     <div v-if="component" class="execution-ports" :style="{ minHeight: rows * 64 + 'px' }">
       <svg v-if="data.showActivations" class="activation-arrows" :viewBox="'0 0 400 ' + rows * 64" aria-label="Input event to output activation links">
         <defs><marker :id="marker" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto-start-reverse"><path d="M 0 0 L 6 3 L 0 6 z" fill="context-stroke" /></marker></defs>
@@ -33,7 +43,15 @@ function inspect(port: any) { emit('input-select', port.component, port.port) }
           <button v-if="port.change" class="nodrag nopan inspect-input draft-port" :aria-label="'Review input ' + port.endpoint" @click.stop="emit('draft-change', port.change)">{{ draftStyles[port.change.kind as keyof typeof draftStyles].mark }} {{ port.name }}</button>
           <button v-else-if="!data.review" class="nodrag nopan inspect-input" :aria-label="'Edit input ' + port.endpoint" @click.stop="inspect(port)">{{ port.name }}</button>
           <span v-else>{{ port.name }}</span>
-          <small class="mode-label">{{ port.label }}</small><small v-if="port.publicAliases?.length" class="public-port">Public · {{ port.publicAliases.join(', ') }}</small><code v-if="port.root">{{ port.root }}</code>
+          <div class="activation-badges">
+            <template v-for="badge in port.badges" :key="badge.kind">
+              <button v-if="badge.kind !== 'pull' && data.handler && !data.review" type="button" class="activation-badge nodrag nopan" :data-kind="badge.kind"
+                :aria-label="badge.label + ' · Open on_' + port.port + ' for ' + data.name" :title="badge.label + ' · Open on_' + port.port"
+                @click.stop="openHandler(port.port)" @dblclick.stop>{{ badge.label }} ↗</button>
+              <span v-else class="activation-badge" :data-kind="badge.kind" :title="badge.label">{{ badge.label }}</span>
+            </template>
+          </div>
+          <small v-if="port.publicAliases?.length" class="public-port">Public · {{ port.publicAliases.join(', ') }}</small><code v-if="port.root">{{ port.root }}</code>
           <small v-if="port.assistance" class="connection-marker">{{ statusLabel[port.assistance.status as keyof typeof statusLabel] }}</small>
           <small v-else-if="port.reception?.subscriptions.length">{{ port.reception.subscriptions.length }} link(s) · {{ port.reception.policy.buffer }}</small>
         </div>
@@ -101,9 +119,12 @@ function inspect(port: any) { emit('input-select', port.component, port.port) }
 .execution-port code { max-width: 100%; }
 .inspect-input { background: none; border: 0; text-align: left; padding: 0; color: #3159a4; font-size: 11px; }
 .public-port { display: block; color: #3159a4; overflow-wrap: anywhere; }
-.mode-label { color: #536d91; }
-.execution-port[data-mode=pull] .mode-label { color: #6d4ea0; }
-.execution-port[data-mode=timer] .mode-label { color: #966514; }
+.handler-button { flex: none; border: 1px solid #d5e0f6; border-radius: 4px; background: #f1f5fe; color: #284a9a; padding: 3px 6px; font-size: 10px; }
+.activation-badges { display: flex; align-items: center; gap: 3px; min-width: 0; }
+.activation-badge { border: 0; border-radius: 4px; padding: 2px 3px; background: #e9f0fd; color: #284a8a; font-size: 9px; line-height: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.activation-badge[data-kind=timer], .activation-badge[data-kind=timeout] { background: #fff1d7; color: #80530d; }
+.activation-badge[data-kind=pull] { background: #f1eafa; color: #624587; }
+button.activation-badge:hover, .handler-button:hover { text-decoration: underline; }
 .activation-arrows { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .activation-arrows > path { fill: none; stroke-width: 1.5; pointer-events: stroke; }
 .activation-arrows .message { stroke: #4770bd; }

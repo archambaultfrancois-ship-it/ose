@@ -110,6 +110,119 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(result['status'], 'failed')
         self.assertIn('latest', result['diagnostics'][0]['message'])
 
+    def test_handler_source_warnings_cover_callbacks_and_timers_in_selected_deployment(self):
+        deployment = 'deployment.local.json'
+        self.command(dict(action='set', file=deployment, path=['components', 'observer'],
+                          literal='{"command":["observer"]}'))
+        self.command(dict(action='set', file=deployment, path=['components', 'sensor_1', 'container', 'handler'],
+                          literal='"components/missing.c"'))
+        self.command(dict(action='set', file=deployment, path=['components', 'analyzer_2'],
+                          literal='{"command":["analyzer"]}'))
+        state = self.command(dict(action='configure_input', component='analyzer_2', port='input',
+                                 description={'root': 'SignalBlock', 'mode': 'pull'}))
+        result = self.wait(self.post('validation', {'revision': state['revision'], 'deployment': deployment}).json())
+        self.assertEqual(result['status'], 'passed', result)
+        warnings = result['diagnostics']
+        self.assertEqual({(item['severity'], item['file'], tuple(item['path'])) for item in warnings},
+                         {('warning', deployment, ('components', 'observer')),
+                          ('warning', deployment, ('components', 'sensor_1', 'container', 'handler'))})
+        self.assertTrue(any('input (callback)' in item['message'] for item in warnings))
+        self.assertTrue(any('clock (timer)' in item['message'] for item in warnings))
+        result = self.wait(self.post('validation', {'revision': state['revision'],
+                                                   'deployment': 'deployment.cluster.json'}).json())
+        self.assertEqual(result['status'], 'passed', result)
+        self.assertEqual(result['diagnostics'], [])
+
+    def test_handler_warning_offers_an_undoable_stub_for_the_missing_timer_method(self):
+        state = self.command(dict(action='configure_input', component='observer', port='yo',
+            description={'kind': 'timer', 'timer': {'mode': 'periodic', 'delay': .1}}))
+        deployment = 'deployment.local.json'
+        handler = 'components/observer/handler.py'
+        result = self.wait(self.post('validation', {'revision': state['revision'], 'deployment': deployment}).json())
+        self.assertEqual(result['status'], 'passed', result)
+        warning, = result['diagnostics']
+        self.assertEqual(warning['severity'], 'warning')
+        self.assertEqual(warning['file'], handler)
+        self.assertIn('observer: Could not find on_yo (timer)', warning['message'])
+        original = (self.root / handler).read_text()
+        command = dict(action='stub_callbacks', file=handler, **warning['callback_stub'])
+        preview = self.post('commands/prepare', {'revision': state['revision'], 'command': command})
+        self.assertEqual(preview.status_code, 200, preview.text)
+        change, = preview.json()['changes']
+        self.assertEqual(change['file'], handler)
+        stub = 'def on_yo(ctx, input):\n    ctx.log("WARNING", "on_yo is not implemented", logger="ose.callbacks")\n'
+        self.assertIn('+    ctx.log("WARNING", "on_yo is not implemented"', change['diff'])
+        self.assertEqual(self.project.document(handler).text, original)
+        state = self.post('commands/apply', {'revision': state['revision'], 'id': preview.json()['id']}).json()
+        self.assertEqual(self.project.document(handler).text, original + '\n\n' + stub)
+        self.assertEqual((self.root / handler).read_text(), original)
+        duplicate = self.post('commands/prepare', {'revision': state['revision'], 'command': command})
+        self.assertEqual(duplicate.status_code, 422, duplicate.text)
+        result = self.wait(self.post('validation', {'revision': state['revision'], 'deployment': deployment}).json())
+        self.assertEqual(result['status'], 'passed', result)
+        self.assertEqual(result['diagnostics'], [])
+        self.assertEqual(self.post('undo', {'revision': state['revision']}).status_code, 200)
+        self.assertEqual(self.project.document(handler).text, original)
+
+    def test_missing_python_handler_can_be_created_with_all_activating_callbacks(self):
+        deployment = 'deployment.local.json'
+        handler = 'components/missing/handler.py'
+        for port, description in {
+            'sample': {'kind': 'timer', 'timer': {'mode': 'periodic', 'delay': .1}},
+            'cached': {'root': 'Alarm', 'schema': 'components/observer/observer_alarm.sdl', 'mode': 'pull'},
+        }.items():
+            self.command(dict(action='configure_input', component='observer', port=port, description=description))
+        state = self.command(dict(action='set', file=deployment, path=['components', 'observer', 'container', 'handler'],
+                                  literal=f'"{handler}"'))
+        result = self.wait(self.post('validation', {'revision': state['revision'], 'deployment': deployment}).json())
+        self.assertEqual(result['status'], 'passed', result)
+        warning, = result['diagnostics']
+        command = dict(action='create_python_handler', **warning['handler_creation'])
+        preview = self.post('commands/prepare', {'revision': state['revision'], 'command': command})
+        self.assertEqual(preview.status_code, 200, preview.text)
+        change, = preview.json()['changes']
+        self.assertEqual(change['file'], handler)
+        self.assertIn('+def on_input(ctx, input):', change['diff'])
+        self.assertIn('+def on_sample(ctx, input):', change['diff'])
+        self.assertIn('ctx.log("WARNING"', change['diff'])
+        self.assertNotIn('on_cached', change['diff'])
+        self.assertFalse((self.root / handler).exists())
+        applied = self.post('commands/apply', {'revision': state['revision'], 'id': preview.json()['id']}).json()
+        self.assertIn(handler, applied['documents'])
+        self.assertFalse((self.root / handler).exists())
+        undone = self.post('undo', {'revision': applied['revision']}).json()
+        self.assertNotIn(handler, undone['documents'])
+        redone = self.post('redo', {'revision': undone['revision']}).json()
+        result = self.wait(self.post('validation', {'revision': redone['revision'], 'deployment': deployment}).json())
+        self.assertEqual(result['diagnostics'], [])
+        self.assertEqual(self.post('save', {'revision': redone['revision']}).status_code, 200)
+        self.assertIn('def on_sample(ctx, input):', (self.root / handler).read_text())
+
+    def test_deleted_python_handler_can_be_recreated_in_the_open_project(self):
+        deployment = 'deployment.local.json'
+        handler = 'components/observer/handler.py'
+        path = self.root / handler
+        original = path.read_bytes()
+        path.unlink()
+        revision = self.project.revision
+        result = self.wait(self.post('validation', {'revision': revision, 'deployment': deployment}).json())
+        warning, = result['diagnostics']
+        command = dict(action='create_python_handler', **warning['handler_creation'])
+        preview = self.post('commands/prepare', {'revision': revision, 'command': command})
+        self.assertEqual(preview.status_code, 200, preview.text)
+        change, = preview.json()['changes']
+        self.assertIn('@@ -0,0', change['diff'])
+        self.assertEqual(self.project.document(handler).baseline, original)
+        path.write_bytes(original)
+        payload = {'revision': revision, 'id': preview.json()['id']}
+        self.assertEqual(self.post('commands/apply', payload).status_code, 409)
+        self.assertEqual(path.read_bytes(), original)
+        path.unlink()
+        applied = self.post('commands/apply', payload).json()
+        saved = self.post('save', {'revision': applied['revision']})
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertIn('ctx.log("WARNING", "on_input is not implemented"', path.read_text())
+
     def test_input_execution_preview_validates_unsaved_model_and_preserves_disk(self):
         disk = (self.root / 'model.json').read_bytes()
         state = self.command({'action': 'configure_input', 'component': 'sensor_1', 'port': 'clock',
