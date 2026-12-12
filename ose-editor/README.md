@@ -78,6 +78,19 @@ Rust, Java or Ada separately for the timer producer and the receiver.
 handlers before applying them to the draft. The handlers open in **Sources**.
 Save, then follow **Run the example** with the chosen toolchains installed.
 
+## Simulate a saved project
+
+Select **Simulate** in the graph toolbar or in **Run the example**. Choose a
+local deployment and a duration in simulated seconds. The editor runs
+`ose build` and `ose run --mode simulated` in a separate process with the
+application's toolchains. The panel shows the saved revision, build and runtime
+output, and the final simulation result. **Stop** interrupts the current build
+or simulation. Closing the panel keeps the session available on reopening.
+
+Each run gets its own directory under `.ose-editor/simulations/` with its plan,
+logs and trace. **Download trace** exports the JSONL file after the run. The
+editor accepts draft changes during a run and resumes saves when it finishes.
+
 The existing compiled frontend is included. To rebuild it, use Node.js 22.12+
 or 24 and `make frontend-editor`.
 
@@ -246,8 +259,9 @@ Presentation changes (groups, positions and auto layout) apply immediately
 without a review dialog and remain undoable with **Undo**.
 Every semantic change opens a concrete diff before application. Rename
 references and compound component operations update indexed model/deployment
-references together. Application handler code is listed for review and is never
-executed or automatically rewritten.
+references together. Application handler code is listed for review. Authoring
+and validation do not execute it; **Simulate** explicitly builds and runs the
+saved application. Refactoring does not automatically rewrite handlers.
 
 Sources uses CodeMirror and keeps unfinished text locally while navigating.
 Choose **Preview source changes**, then **Apply changes** to update the shared

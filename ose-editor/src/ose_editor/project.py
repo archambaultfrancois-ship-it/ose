@@ -108,6 +108,7 @@ class Project:
     def _open(self, model, deployments, create):
         self.documents = {}
         self.revision = secrets.token_hex(8)
+        self.saved_revision = self.revision
         self.history, self.redo_history, self.prepared = [], [], {}
         self.last_valid = {}
         self.last_validation = None
@@ -891,12 +892,17 @@ class Project:
                 'definitions': deepcopy(self.subsystem_definitions), 'schema_contexts': deepcopy(self.schema_contexts),
                 'starter_languages': LANGUAGES if self.can_initialize() else {},
                 'starter_commands': commands(self),
-                'dirty': any(doc.dirty for doc in self.documents.values() if doc.active) or any(doc.deleted for doc in self.documents.values()) or self.workspace != self.workspace_baseline,
+                'saved_revision': self.saved_revision, 'sources_dirty': self.sources_dirty,
+                'dirty': self.sources_dirty or self.workspace != self.workspace_baseline,
                 'can_undo': bool(self.history), 'can_redo': bool(self.redo_history), 'recovery': bool(self.recovery), 'draft_recovery': bool(self.draft_recovery)}
 
     def differences(self):
         return [{'file': key, 'diff': ''.join(difflib.unified_diff((doc.baseline or b'').decode().splitlines(True), ([] if doc.deleted else doc.text.splitlines(True)), fromfile=key, tofile=key))}
                 for key, doc in self.documents.items() if doc.active and doc.dirty or doc.deleted]
+
+    @property
+    def sources_dirty(self):
+        return any(doc.deleted or (doc.active and doc.dirty) for doc in self.documents.values())
 
     def save(self, revision, allow_invalid=False, replace=atomic_write):
         with self.mutex:
@@ -947,6 +953,7 @@ class Project:
             self.workspace_baseline = deepcopy(self.workspace)
             (self.state / 'draft.json').unlink(missing_ok=True)
             self.change()
+            self.saved_revision = self.revision
             return self.projection()
 
     def persist_draft(self):
@@ -1051,4 +1058,5 @@ class Project:
                     doc.baseline = doc.path.read_bytes()
                     doc.text = doc.baseline.decode()
             self.change()
+            self.saved_revision = self.revision
             return self.projection()
