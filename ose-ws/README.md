@@ -117,13 +117,23 @@ an exclusive lock refuses another console using the same state directory.
 
 ## Five workspaces
 
+Components, Logs, Measurements, Recordings and Parameters show their page explanation
+in a tooltip on the page name at the top left. Hover or focus the name to read it;
+**Escape** dismisses the tooltip. **Refresh** is in the top bar on these pages.
+
 - **Components:** shared `status` sampling, the same diagnostics as `ose top`,
   sliding-window rates, freshness, FIFO occupancy, alerts and queue details.
+  Four compact indicators summarize inventory, active components, attention and
+  status age above the workspace.
+  **Sort** covers every table column. Numbers sort highest first, FIFO sorts by
+  fill ratio, and state sorting puts errors and warnings first. Missing values
+  stay at the bottom; equal values are ordered by component name.
   **Show component table** hides or restores the measurements table while keeping
   the application flow graph and selected component details available.
   A directed application flow graph shows components, external topics and
   declared subscriptions, with live component states and admission/publication
-  rates. A metric selector adds component CPU, RSS, worst-port timer/input-wait
+  rates. The graph expands to its full height; use page scrolling to reach the
+  lower rows. A metric selector adds component CPU, RSS, worst-port timer/input-wait
   p95, publication-wait p95, callback p95 or admission/publication rates to cards.
   The state filter includes disabled components, enable/disable transitions and
   publication waits. CPU and RSS describe the component process, excluding its
@@ -169,7 +179,8 @@ an exclusive lock refuses another console using the same state directory.
   and offline validation. Closing a browser does not stop a capture. Capture
   configuration can be duplicated into a new one-shot object.
 
-Recording inputs use their natural `component.port` names and an `input` category.
+Recording inputs use their runtime endpoint names (`component.port` for flat
+components, `cell_1.controller:input` for hierarchical components) and an `input` category.
 They capture the activating message at callback start, after FIFO overflow or
 latest-state selection. Timer/timeout activations carry no message; passive Pull
 reads are not combined into a callback snapshot. Input/output points with the same name can be selected, filtered and
@@ -222,8 +233,10 @@ identification may be incomplete; update and restart the OSE runtime for the
 full metadata. During a disconnection, the graph keeps its last known topology
 with an explicit offline notice and unavailable component states.
 
-Composed plans also supply logical instance paths. The graph displays these
-names while retaining runtime IDs for selection, metrics, links and diagnostics.
+Composed plans use dotted instance paths as runtime component IDs, such as
+`cell_1.plant`. The graph, component table, logs, measurements and recording
+points use these identities directly. Qualified ports use `:`, for example
+`cell_1.plant:frame`, and measurements use names such as `cell_1.plant:temperature`.
 Use **Subsystem**, **Open** and **Parent subsystem** to navigate nested scopes.
 Immediate neighbors remain visible so crossing subscriptions stay inspectable.
 Older plans keep the flat view; rebuild and restart to obtain composition

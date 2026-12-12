@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import PrimeVue from 'primevue/config'
-import { VueFlow, isEdge } from '@vue-flow/core'
+import { VueFlow } from '@vue-flow/core'
 import { topology } from '../src/graph'
 import { activationCycle } from '../src/execution'
 import { assessConnection, inputs } from '../src/connections'
@@ -192,7 +192,7 @@ describe('optional graph activation arrows', () => {
     await flushPromises()
     expect(wrapper.findAll('.activation-arrows > path')).toHaveLength(2)
     expect(wrapper.get('.activation-arrows > path.timeout title').text()).toContain('clock · timeout → out')
-    expect(wrapper.getComponent(VueFlow).props('modelValue').filter(isEdge)).toHaveLength(2)
+    expect(wrapper.getComponent(VueFlow).props('edges')).toHaveLength(2)
     await wrapper.get('[aria-label="Edit input a.clock"]').trigger('click')
     expect(store.selection?.path).toEqual(['components', 'a', 'inputs', 'clock'])
     expect(JSON.stringify(store.project)).toBe(before)

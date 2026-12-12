@@ -5,6 +5,7 @@ import os
 import re
 
 from ose.modeling.composition import definition, resolve
+from ose.names import split_endpoint
 from ose.modeling.model import unique_pairs
 
 from .json_source import JsonSource, dump, loads, web
@@ -178,7 +179,7 @@ def interface_ports(project, flat, metadata, interface):
         ports[direction] = {}
         bindings = ports['bindings'][direction] = {}
         for alias, endpoint in interface[direction].items():
-            component, port = endpoint.split('.')
+            component, port = split_endpoint(endpoint)
             desc = deepcopy(flat['components'][component][direction][port])
             desc['schema'] = schema_token(project, desc['schema'])
             ports[direction][alias] = desc
@@ -480,4 +481,22 @@ def extract(project, command):
     project.json_set(project.model, ['subscriptions'], remaining)
     set_member(project, project.model, 'subsystems', instance, dict(source=os.path.relpath(directory / 'subsystem.json', base),
                      **({'parameter_bindings': bindings} if bindings else {})))
+    # Preserve visual group placement and remove references to extracted leaves
+    # in the same undoable operation as the source extraction.
+    converted = command.get('group')
+    groups = project.workspace['groups']
+    for group in groups.values():
+        members = group.get('members', [])
+        if any(member in selected for member in members):
+            group['members'] = [member for member in members if member not in selected]
+            if converted is None:
+                group['members'].append(instance)
+        if converted in group.get('groups', []):
+            group['groups'].remove(converted)
+            group.setdefault('members', []).append(instance)
+    if converted in groups:
+        del groups[converted]
+        position = project.workspace['positions'].pop('group:' + converted, None)
+        if position is not None:
+            project.workspace['positions'][instance] = position
     check(project)
