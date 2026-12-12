@@ -1,4 +1,14 @@
-"""Display existing subcommands in workflow phases without changing parsing."""
+"""Build command help and display subcommands in workflow phases."""
+
+
+import argparse
+
+
+def add_command(commands, name, summary, description, examples):
+    return commands.add_parser(
+        name, help=summary, description=description,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="Examples:\n" + "\n".join("  " + example for example in examples))
 
 
 def group_commands(parser, commands, phases):

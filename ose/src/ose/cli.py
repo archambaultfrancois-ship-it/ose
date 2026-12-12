@@ -10,41 +10,8 @@ import signal
 import subprocess
 import sys
 from ose.modeling.compiler import build, validate
-from ose.recording import DEFAULT_LABEL, session_label
-
-
-def _command(commands, name, summary, description, examples):
-    return commands.add_parser(
-        name, help=summary, description=description,
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="Examples:\n" + "\n".join("  " + example for example in examples))
-
-
-def _execution_controls(command, *, replay=False):
-    from ose.recording.control import control_help
-    scope = "both realtime and simulated replay" if replay else "simulated run only"
-    command.add_argument("--interactive", action="store_true",
-                         help=f"open the control console ({scope}); starts paused; help or ? lists commands")
-    script = command.add_mutually_exclusive_group()
-    script.add_argument("--command", action="append", help=f"script a control command ({scope}); repeat; starts paused")
-    script.add_argument("--command-file", help=f"UTF-8 control script ({scope}); starts paused; exclusive with --command")
-    command.epilog += "\n\n" + control_help(replay=replay, mode=None if replay else "simulated")
-
-
-def _batch_recording(command):
-    command.add_argument('--record', action='append', metavar='TOPIC_GLOB[, FILTER]',
-                         help='capture matching topics, optionally filtered; repeat to union clauses; overwrites output')
-    command.add_argument('--record-file', metavar='FILE',
-                         help='capture destination .pcapng or .mcap (default with --record: capture.pcapng)')
-    command.add_argument('--record-from', metavar='TIME',
-                         help='inclusive capture start position (default: 0; seconds or ns/us/ms/s/min)')
-    command.add_argument('--record-until', metavar='TIME',
-                         help='exclusive capture end position (default: command end); requires --record')
-
-
-def _control_commands(args):
-    return (Path(args.command_file).read_text(encoding="utf-8").splitlines()
-            if args.command_file is not None else args.command)
+from ose.cli_help import add_command, group_commands
+from ose.recording import cli as recording_cli
 
 
 def create_parser():
@@ -87,7 +54,7 @@ For remote distributed execution, start serve and worker instead of run.""")
     log_parser(commands)
     for name in ("validate", "build"):
         summary = "validate the model and deployment" if name == "validate" else "generate a plan and compile component executables"
-        command = _command(commands, name, summary,
+        command = add_command(commands, name, summary,
             "Validate the SDL model and its deployment without compiling components." if name == "validate" else
             "Validate the model and deployment, write plan.json in the build directory and compile components.\n"
             "Use --component to rebuild one component while retaining the complete plan.",
@@ -120,7 +87,7 @@ For remote distributed execution, start serve and worker instead of run.""")
         examples = {"serve": ["ose serve --insecure"],
                     "worker": ["ose worker --node analyzer --insecure"],
                     "cluster-status": ["ose cluster-status --insecure"]}
-        command = _command(commands, name, summaries[name], descriptions[name], examples[name])
+        command = add_command(commands, name, summaries[name], descriptions[name], examples[name])
         command.add_argument("--host", default="127.0.0.1", help="listen address for serve; coordinator address otherwise (default: 127.0.0.1)")
         command.add_argument("--port", type=int, default=7000, help="coordinator TCP port (default: 7000)")
         command.add_argument("--tls-ca", help="trusted CA certificate file for mutual TLS")
@@ -139,7 +106,7 @@ For remote distributed execution, start serve and worker instead of run.""")
             command.add_argument("--listen-host", default="127.0.0.1", help="worker listen address (default: 127.0.0.1)")
             command.add_argument("--listen-port", type=int, default=0, help="worker TCP port (default: 0, automatically assigned)")
             command.add_argument("--advertise-host", default="127.0.0.1", help="worker address announced to peers (default: 127.0.0.1)")
-    command = _command(commands, "export-kubernetes", "generate Kubernetes manifests for a distributed plan",
+    command = add_command(commands, "export-kubernetes", "generate Kubernetes manifests for a distributed plan",
         "Write Kubernetes manifests using digest-pinned images for the coordinator and every component.\n"
         "This command generates files; apply them separately to deploy.",
         ["ose export-kubernetes --images images.json --output manifests.json"])
@@ -149,7 +116,7 @@ For remote distributed execution, start serve and worker instead of run.""")
     command.add_argument("--image-pull-secret", action="append", default=[], help="existing image pull secret name; repeat for multiple secrets")
     command.add_argument("--output", required=True, help="output Kubernetes manifest JSON file")
     from ose.execution.launch import add_sync_options
-    command = _command(commands, 'distributed-local', 'manage a loopback development cluster',
+    command = add_command(commands, 'distributed-local', 'manage a loopback development cluster',
         'Start one coordinator and one worker per component of a compiled distributed plan.\n'
         'Loopback-only development mode; stop all children on interruption or child failure.',
         ['ose distributed-local --duration 30', 'ose distributed-local --params-sync parameters'])
@@ -160,7 +127,7 @@ For remote distributed execution, start serve and worker instead of run.""")
     command.add_argument('--lease-seconds', type=float, default=2, help='worker lease duration (default: 2 seconds)')
     add_sync_options(command)
     command.add_argument('--disable-component', action='append', default=[], metavar='NAME', help='leave this component inactive at startup; repeat')
-    command = _command(commands, "run", "run a local application in real time or simulated time",
+    command = add_command(commands, "run", "run a local application in real time or simulated time",
         "Execute a compiled plan; real-time mode starts the local broker and component processes.\n"
         "Real-time execution runs until interrupted unless --duration is provided.\n"
         "Simulation requires --duration in virtual seconds. Distributed plans use serve and worker.\n"
@@ -180,55 +147,18 @@ For remote distributed execution, start serve and worker instead of run.""")
     command.add_argument("--scenario", help="external-input scenario JSON file (simulated mode only)")
     command.add_argument("--trace", help="output deterministic trace file (simulated mode only)")
     command.add_argument("--max-tick-output-bytes", type=int, help="output byte limit per component tick (default: 16777216; simulated mode only)")
-    _execution_controls(command)
-    _batch_recording(command)
+    recording_cli.add_execution_controls(command)
+    recording_cli.add_batch_recording_options(command)
     add_sync_options(command)
     command.add_argument('--disable-component', action='append', default=[], metavar='NAME', help='leave this component inactive at startup; repeat')
-    command = _command(commands, "replay", "replay a recording into simulated or live application topics",
-        "Replay matching application topic names; use --map to select or rename topics.\n"
-        "Real-time replay is the default and publishes into an already running application.\n"
-        "Simulation starts an application with --mode simulated; no time limit by default.\n"
-        "Interactive and scripted controls start paused in both modes.\n"
-        "Connection options and --speed require --mode realtime.",
-        ["ose replay capture.pcapng --interactive",
-         "ose replay inputs.mcap --record 'analyzer_*.vibration' --record-file results.mcap",
-         "ose replay capture.pcapng --map recorded.topic=external.topic --interactive",
-         "ose replay capture.pcapng --map recorded.topic=external.topic --mode simulated --duration 30",
-         "ose replay capture.pcapng --map recorded.topic=external.topic --command 'step 100ms' --command status"])
-    command.add_argument("recording", help="SDL PCAPNG or MCAP capture")
-    command.add_argument('--disable-component', action='append', default=[], metavar='NAME', help='leave this component inactive at startup (simulated replay only); repeat')
-    command.add_argument("--plan", default="build/plan.json", help="target deployment plan (default: build/plan.json)")
-    command.add_argument("--map", dest="mappings", action="append",
-                         metavar="RECORDED_TOPIC=APPLICATION_TOPIC", help="select and map a topic; repeat; default: matching application topic names")
-    command.add_argument("--mode", choices=("simulated", "realtime"), default="realtime", help="replay destination and clock (default: realtime)")
-    command.add_argument("--schema-policy", choices=("exact", "compatible"), default="exact",
-                         help="recorded schema policy (default: exact; compatible adapts messages to the target contract)")
-    command.add_argument("--loops", type=int, default=1, help="total playback passes (default: 1; 0: infinite)")
-    command.add_argument("--duration", type=float, help="exclusive replay time limit in seconds (default: no time limit in either mode)")
-    command.add_argument("--workers", type=int, help="simulation worker count (default: 1; simulated mode only)")
-    command.add_argument("--microsteps", action="store_true", help="use logical publication stages (simulated replay only)")
-    command.add_argument("--max-microsteps", type=int, help="activation-stage limit per timestamp (default: 10000; requires --microsteps)")
-    command.add_argument("--start-ns", type=int, help="inclusive source publication timestamp in nanoseconds")
-    command.add_argument("--end-ns", type=int, help="exclusive source publication timestamp in nanoseconds")
-    command.add_argument("--trace", help="output deterministic trace file (simulated mode only)")
-    command.add_argument("--speed", type=float, help="real-time playback rate (default: 1; 0: maximum speed)")
-    _execution_controls(command, replay=True)
-    _batch_recording(command)
-    command.add_argument("--endpoint", help="live endpoint JSON (default: plan's active endpoint.json); exclusive with --host/--port")
-    command.add_argument("--host", help="target broker or coordinator host")
-    command.add_argument("--port", type=int, help="target broker or coordinator TCP port")
-    command.add_argument("--distributed", action="store_true", help="publish through the distributed coordinator")
-    command.add_argument("--tls-ca", help="trusted CA certificate file for distributed mutual TLS")
-    command.add_argument("--tls-cert", help="CA-signed distributed client certificate")
-    command.add_argument("--tls-key", help="private key file matching --tls-cert")
-    command.add_argument("--insecure", action="store_true", help="distributed loopback-only development mode")
-    command = _command(commands, "inspect", "print local application status as JSON",
+    recording_cli.add_replay_parser(commands)
+    command = add_command(commands, "inspect", "print local application status as JSON",
         "Query the running local broker, or read its last saved status with --last.\n"
         "For a distributed application, use cluster-status or top --distributed.",
         ["ose inspect", "ose inspect --last"])
     command.add_argument("--endpoint", default="build/endpoint.json", help="active application endpoint JSON (default: build/endpoint.json)")
     command.add_argument("--last", action="store_true", help="read last-status.json beside the endpoint without contacting the broker")
-    command = _command(commands, "top", "show live component, queue and delivery diagnostics",
+    command = add_command(commands, "top", "show live component, queue and delivery diagnostics",
         "Monitor execution rates, queues and delivery diagnostics locally or through a coordinator.\n"
         "Text output is interactive on a terminal: arrows navigate, Enter opens details,\n"
         "Space pauses the display and q quits. Use JSONL for scripts and --count to stop.",
@@ -248,7 +178,7 @@ For remote distributed execution, start serve and worker instead of run.""")
     command.add_argument("--format", choices=("text", "jsonl"), default="text", help="display format (default: text); jsonl emits one JSON object per sample")
     command.add_argument("--color", choices=("auto", "always", "never"), default="auto", help="text color policy (default: auto)")
     command.add_argument("--no-color", dest="color", action="store_const", const="never", help="alias for --color never")
-    command = _command(commands, 'measure', 'read current application measurements (RAM-only fl64 values)',
+    command = add_command(commands, 'measure', 'read current application measurements (RAM-only fl64 values)',
         'Read the latest value of each declared application measurement.\n'
         'Only the last published fl64 value is kept in RAM; there is no stored history.\n'
         'A declared measure has no value until its first publication. By default, print one\n'
@@ -268,30 +198,8 @@ For remote distributed execution, start serve and worker instead of run.""")
     command.add_argument('--interval', type=float, default=1, help='sampling interval in seconds (default: 1; minimum: 0.1)')
     command.add_argument('--count', type=int, help='number of snapshots (default: one, or unlimited with --watch)')
     command.add_argument('--format', choices=('text', 'jsonl'), default='text', help='output format (default: text); jsonl emits one JSON object per snapshot')
-    command = _command(commands, "record", "discover and interactively record live application outputs",
-        "Open the recorder console and discover outputs of the running application.\n"
-        "Use list, show and select to choose outputs, then start and stop to capture.\n"
-        "Type help in the console for commands, filters and output-file settings.\n"
-        "Repeat --command to execute console commands in order.",
-        ["ose record", "ose record --command list --command quit",
-         "ose record --command 'select all' --command 'start capture.pcapng' --command 'wait 10' --command quit",
-         "ose record --distributed --host 127.0.0.1 --port 7000 --insecure"])
-    command.add_argument("-l", "--label", type=session_label, default=DEFAULT_LABEL,
-                         help="informational session label (default: recorder)")
-    command.add_argument("--endpoint", help="active application endpoint JSON (default: build/endpoint.json when present); exclusive with --host/--port")
-    command.add_argument("--host", help="target broker or coordinator host")
-    command.add_argument("--port", type=int, help="target broker or coordinator TCP port")
-    command.add_argument("--distributed", action="store_true", help="discover remote workers (inferred from the endpoint by default)")
-    command.add_argument("--tls-ca", help="trusted CA certificate file for distributed mutual TLS")
-    command.add_argument("--tls-cert", help="distributed client certificate file")
-    command.add_argument("--tls-key", help="private key file matching --tls-cert")
-    command.add_argument("--insecure", action="store_true", help="distributed loopback-only development mode")
-    command.add_argument("--sdl-root", default=os.environ.get("SDL_ROOT"), help="SDL checkout for recording support (default: SDL_ROOT or installed runtime)")
-    command.add_argument("--capacity", type=int, default=256, help="capture queue message limit per endpoint (default: 256)")
-    command.add_argument("--byte-budget", type=int, default=8 * 1024 * 1024, help="capture queue byte limit per endpoint (default: 8388608 / 8 MiB)")
-    command.add_argument("--max-frame", type=int, default=1024 * 1024, help="maximum transport frame size in bytes (default: 1048576 / 1 MiB)")
-    command.add_argument("--command", action="append", help="execute a console command; repeat to script a session")
-    command = _command(commands, "adapter", "internal: run a local component adapter (started by run)",
+    recording_cli.add_record_parser(commands)
+    command = add_command(commands, "adapter", "internal: run a local component adapter (started by run)",
         "Internal process launched automatically by ose run for each local component.\n"
         "Launch the component, connect it to the local broker and drive its ticks and IPC.\n"
         "Use ose run to start an application; this command is for runtime debugging.",
@@ -319,7 +227,6 @@ For remote distributed execution, start serve and worker instead of run.""")
     subsystem_parser(commands)
     from ose.web_cli import add_parsers
     add_parsers(commands)
-    from ose.cli_help import group_commands
     group_commands(parser, commands, [
         ('1. Application environment', ('app', 'ws', 'editor')),
         ('2. Validation and build', ('validate', 'build', 'subsystem')),
@@ -344,10 +251,14 @@ def main(argv=None):
 
 def execute(args, parser=None):
     try:
+        # Application subcommands inherit parser defaults but need application setup first.
         if args.action == 'app':
             from ose.app import run
             return run(args)
-        elif args.action == 'subsystem':
+        handler = getattr(args, "_handler", None)
+        if handler is not None:
+            return handler(args)
+        if args.action == 'subsystem':
             from ose.subsystems.cli import run
             return run(args)
         elif args.action == 'logs':
@@ -457,7 +368,7 @@ def execute(args, parser=None):
                 if controlled:
                     from ose.recording.control import ReplayControl
                     execution_options["controller"] = ReplayControl("simulated", replay=False,
-                        interactive=args.interactive, commands=_control_commands(args), microsteps=args.microsteps)
+                        interactive=args.interactive, commands=recording_cli.read_control_commands(args), microsteps=args.microsteps)
                 summary = asyncio.run(serve(args.plan, args.duration, port=args.port or 0, keep_alive=args.interactive,
                     workers=1 if args.workers is None else args.workers, scenario=args.scenario, trace=args.trace,
                     max_tick_output_bytes=DEFAULT_OUTPUT_LIMIT if args.max_tick_output_bytes is None else args.max_tick_output_bytes,
@@ -470,53 +381,6 @@ def execute(args, parser=None):
                 if args.microsteps or any(value is not None for value in (args.workers, args.scenario, args.trace, args.max_tick_output_bytes)):
                     raise ValueError("--workers, --scenario, --trace, --microsteps and --max-tick-output-bytes require simulated mode")
                 asyncio.run(run(args.plan, args.duration, args.port or 0, **execution_options))
-        elif args.action == "replay":
-            commands = _control_commands(args)
-            from ose.execution.simulation.options import microstep_limit
-            microstep_limit(args.microsteps, args.max_microsteps)
-            if args.mode == "simulated":
-                from ose.recording.replay import run
-                if (args.distributed or args.insecure or any(value is not None for value in
-                        (args.speed, args.endpoint, args.host, args.port, args.tls_ca, args.tls_cert, args.tls_key))):
-                    raise ValueError("speed and connection options require --mode realtime")
-                summary = asyncio.run(run(args.recording, args.plan, args.duration, mappings=args.mappings,
-                    start_ns=args.start_ns, end_ns=args.end_ns,
-                    workers=1 if args.workers is None else args.workers, trace=args.trace, loops=args.loops,
-                    schema_policy=args.schema_policy, interactive=args.interactive, commands=commands,
-                    **({'disabled': args.disable_component} if args.disable_component else {}),
-                    record=args.record, record_file=args.record_file,
-                    record_from=args.record_from, record_until=args.record_until,
-                    **({"microsteps": True, "max_microsteps": args.max_microsteps} if args.microsteps else {})))
-            else:
-                from ose.recording.live_replay import run
-                if args.disable_component:
-                    raise ValueError('--disable-component is a launch option; use ose component disable for live replay')
-                if args.microsteps or args.workers is not None or args.trace is not None:
-                    raise ValueError("--workers, --trace and --microsteps require simulated replay")
-                async def replay():
-                    task = asyncio.create_task(run(args.recording, args.plan, args.duration, mappings=args.mappings,
-                        start_ns=args.start_ns, end_ns=args.end_ns, speed=1 if args.speed is None else args.speed,
-                        endpoint=args.endpoint, host=args.host, port=args.port, distributed=args.distributed,
-                        tls_ca=args.tls_ca, tls_cert=args.tls_cert, tls_key=args.tls_key,
-                        insecure=args.insecure, interactive=args.interactive, commands=commands, loops=args.loops,
-                        schema_policy=args.schema_policy, record=args.record, record_file=args.record_file,
-                        record_from=args.record_from, record_until=args.record_until))
-                    loop = asyncio.get_running_loop()
-                    for sig in (signal.SIGINT, signal.SIGTERM):
-                        loop.add_signal_handler(sig, task.cancel)
-                    try:
-                        return await task
-                    except asyncio.CancelledError:
-                        return None
-                    finally:
-                        for sig in (signal.SIGINT, signal.SIGTERM):
-                            loop.remove_signal_handler(sig)
-                summary = asyncio.run(replay())
-                if summary is None:
-                    return 130
-            print(json.dumps(summary), flush=True)
-            if summary.get("refused", 0):
-                return 1
         elif args.action == "top":
             from ose.top import run
             async def top():
@@ -532,18 +396,6 @@ def execute(args, parser=None):
                     for sig in (signal.SIGINT, signal.SIGTERM):
                         loop.remove_signal_handler(sig)
             return asyncio.run(top())
-        elif args.action == "record":
-            from ose.recording.console import run
-            async def recording():
-                task = asyncio.create_task(run(args))
-                loop = asyncio.get_running_loop()
-                for sig in (signal.SIGINT, signal.SIGTERM):
-                    loop.add_signal_handler(sig, task.cancel)
-                try:
-                    return await task
-                except asyncio.CancelledError:
-                    return 130
-            return asyncio.run(recording())
         elif args.action == "inspect":
             if args.last:
                 print((Path(args.endpoint).parent / "last-status.json").read_text())

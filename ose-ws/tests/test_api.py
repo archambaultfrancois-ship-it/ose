@@ -593,18 +593,23 @@ class APITests(unittest.IsolatedAsyncioTestCase):
         try:
             await self.until(lambda: server.started)
             block = await self.block()
+            catalogue = (await self.client.get("/api/v1/measurements")).json()["items"]
             async with connect(f"ws://127.0.0.1:{port}/api/v1/live", origin=f"http://127.0.0.1:{port}",
                                additional_headers={"Cookie": f"ose_ws_session={self.client.cookies.get('ose_ws_session')}"}) as ws:
                 await ws.send(__import__('json').dumps({"action": "subscribe", "subscription_id": "parameters", "stream": "parameters", "selection": [block], "interval_ms": 250}))
-                types = set()
+                await ws.send(__import__('json').dumps({
+                    "action": "subscribe", "subscription_id": "measurements", "stream": "measurements",
+                    "selection": [catalogue[0]["id"]], "interval_ms": 250,
+                }))
+                expected = {("parameters", "snapshot_required"), ("parameters", "parameters.changed"),
+                            ("measurements", "snapshot_required")}
                 for _ in range(10):
                     event = __import__('json').loads(await asyncio.wait_for(ws.recv(), 3))
-                    types.add(event['type'])
+                    expected.discard((event["subscription_id"], event["type"]))
                     self.assertNotIn('threshold', str(event))
-                    if 'parameters.changed' in types:
+                    if not expected:
                         break
-                self.assertIn('snapshot_required', types)
-                self.assertIn('parameters.changed', types)
+                self.assertFalse(expected)
         finally:
             server.should_exit = True
             await asyncio.wait_for(task, 5)
