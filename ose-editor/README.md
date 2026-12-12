@@ -213,6 +213,13 @@ including ports hidden inside groups and external topics. A completed drag opens
 the same form. Enter a subscription ID and choose **Preview connection** to review
 the source diff before applying the undoable change. Existing incoming connections
 do not prevent another producer; the destination's shared reception is inherited.
+Select a subscription in the graph and choose **Insert component** to route it
+through an existing component's message input and output. The form shows both
+links and their reception policies. **Check SDL contracts** validates the current
+revision when needed. **Preview insertion** prepares one undoable change.
+The downstream link keeps the original ID, QoS and deployment settings. The
+upstream link gets a new ID, inherits the selected input's reception policy
+and uses the deployment defaults.
 Presentation changes (groups, positions and auto layout) apply immediately
 without a review dialog and remain undoable with **Undo**.
 Every semantic change opens a concrete diff before application. Rename

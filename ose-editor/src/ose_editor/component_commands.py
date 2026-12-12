@@ -51,7 +51,7 @@ def validate(project, model=None):
         check_contract(project, model, publisher, consumer)
 
 
-def check_contract(project, model, publisher, consumer):
+def check_contract(project, model, publisher, consumer, *, required=False):
     if publisher['root'] != consumer['root']:
         raise ValueError('Connected roots must have the same logical name')
     validation = project.last_validation
@@ -65,10 +65,13 @@ def check_contract(project, model, publisher, consumer):
         for report in validation.get('connection_contracts', []):
             if (report['root'] == publisher['root']
                     and report['publisher_schema'] == token(publisher)
-                    and report['consumer_schema'] == token(consumer)
-                    and not report['compatible']):
-                raise ValueError('Incompatible SDL contract: ' + report['code']
-                                 + (' at ' + report['path'] if report.get('path') else ''))
+                    and report['consumer_schema'] == token(consumer)):
+                if not report['compatible']:
+                    raise ValueError('Incompatible SDL contract: ' + report['code']
+                                     + (' at ' + report['path'] if report.get('path') else ''))
+                return
+    if required:
+        raise ValueError('Validate the current revision to check both SDL contracts before insertion')
 
 
 def execute(project, command):

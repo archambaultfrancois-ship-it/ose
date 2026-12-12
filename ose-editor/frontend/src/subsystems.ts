@@ -12,5 +12,7 @@ export function graphModel(project: any): any {
     const definition = project.subsystems?.[project.model]?.[name]
     components[name] = { inputs: definition?.inputs || {}, outputs: definition?.outputs || {}, _subsystem: definition || { unresolved: true } }
   }
-  return { ...model, components, schemas: schemas[model.schemas] || model.schemas }
+  const external_topics = Object.fromEntries(Object.entries(model.external_topics || {}).map(([name, desc]: any) =>
+    [name, { ...desc, schema: schemas[desc.schema || model.schemas] || desc.schema || model.schemas }]))
+  return { ...model, components, external_topics, schemas: schemas[model.schemas] || model.schemas }
 }

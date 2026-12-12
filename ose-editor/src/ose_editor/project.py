@@ -407,6 +407,33 @@ class Project:
                         self.json_set(key, ['subscriptions', sub], remove=True)
                 if name in data.get('process_names', {}).get('components', {}):
                     self.json_set(key, ['process_names', 'components', name], remove=True)
+        elif action == 'insert_component':
+            model = self.application_model()
+            subs = model['subscriptions']
+            index = next((i for i, sub in enumerate(subs) if sub['id'] == command['subscription']), None)
+            if index is None:
+                raise ValueError('Choose an existing subscription')
+            original = subs[index]
+            source_field = 'from_topic' if 'from_topic' in original else 'from'
+            component = command['component']
+            if component in (original.get('from', '').partition('.')[0], original['to'].partition('.')[0]):
+                raise ValueError('Choose an intermediate component distinct from both endpoints')
+            node = self.connection_model()['components'].get(component, {})
+            if command['input'] not in node.get('inputs', {}) or command['output'] not in node.get('outputs', {}):
+                raise ValueError('Choose an input and output on the intermediate component')
+            new_id = command['name']
+            if not isinstance(new_id, str) or not new_id.strip() or any(sub['id'] == new_id for sub in subs):
+                raise ValueError('Choose a nonempty, unique upstream subscription ID')
+            upstream = {'id': new_id, source_field: original[source_field], 'to': component + '.' + command['input']}
+            self._inherit_reception(upstream, subs)
+            path = ['subscriptions', str(index)]
+            if source_field == 'from_topic':
+                self.json_set(self.model, [*path, source_field], remove=True)
+            publisher = component + '.' + command['output']
+            self.json_set(self.model, [*path, 'from'], publisher)
+            self.json_set(self.model, ['subscriptions', '-'], upstream)
+            self._check_connection(upstream, require_contract=True)
+            self._check_connection({'from': publisher, 'to': original['to']}, require_contract=True)
         elif action == 'duplicate_subscription':
             model = loads(self.document(self.model).text)
             subs = model.get('subscriptions', [])
@@ -529,7 +556,7 @@ class Project:
         from .subsystems import connection_model
         return connection_model(self)
 
-    def _check_connection(self, subscription):
+    def _check_connection(self, subscription, *, require_contract=False):
         model = self.connection_model()
         target, input_name = subscription['to'].split('.')
         consumer = model['components'][target]['inputs'][input_name]
@@ -545,7 +572,7 @@ class Project:
         else:
             publisher = model['external_topics'][subscription['from_topic']]
         from ose_editor.component_commands import check_contract
-        check_contract(self, model, publisher, consumer)
+        check_contract(self, model, publisher, consumer, required=require_contract)
         self._check_reception(subscription['to'])
 
     def rename(self, command):

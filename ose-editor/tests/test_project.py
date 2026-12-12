@@ -59,6 +59,39 @@ class ProjectTests(unittest.TestCase):
         text = self.project.document('deployment.local.json').text
         self.assertNotIn('machines/1/sensor', text)
 
+    def test_insert_component_checks_both_legs_and_preserves_delivery_on_undo(self):
+        from ose.delivery.policies import SubscriptionPolicy
+        self.command({'action': 'set', 'file': self.project.model, 'path': ['external_topics'],
+                      'literal': '{"outside":{"root":"SignalBlock"}}'})
+        self.command({'action': 'set', 'file': self.project.model, 'path': ['subscriptions', '0'],
+                      'literal': '{"id":"signal_1","from_topic":"outside","to":"analyzer_1.input","qos":{"capacity":8}}'})
+        self.command({'action': 'set', 'file': self.project.model, 'path': ['components', 'analyzer_2', 'outputs', 'relay'],
+                      'literal': '{"root":"SignalBlock"}'})
+        command = dict(action='insert_component', subscription='signal_1', name='upstream',
+                       component='analyzer_2', input='input', output='relay')
+        before = self.project.snapshot()
+        with self.assertRaisesRegex(ValueError, 'Validate the current revision'):
+            self.project.prepare(command, self.project.revision)
+        schema = self.model()['schemas']
+        self.project.last_validation = dict(revision=self.project.revision, connection_contracts=[
+            dict(root='SignalBlock', publisher_schema=schema, consumer_schema=schema, compatible=True)])
+        for overrides in ({'name': 'signal_2'}, {'output': 'missing'}, {'output': 'result'}):
+            with self.subTest(overrides=overrides), self.assertRaises(ValueError):
+                self.project.prepare({**command, **overrides}, self.project.revision)
+            self.assertEqual(self.project.snapshot(), before)
+        original = self.model()['subscriptions'][0]
+        prepared = self.command(command)
+        self.assertEqual([change['file'] for change in prepared['changes']], [self.project.model])
+        downstream, *others, upstream = self.model()['subscriptions']
+        self.assertEqual(downstream, dict(id=original['id'], to=original['to'], qos=original['qos'],
+                                          **{'from': 'analyzer_2.relay'}))
+        self.assertEqual(upstream['from_topic'], 'outside')
+        self.assertEqual(upstream['to'], 'analyzer_2.input')
+        sibling = next(sub for sub in others if sub['to'] == upstream['to'])
+        self.assertEqual(upstream['qos'], SubscriptionPolicy.resolve(sibling.get('qos')).reception())
+        self.project.undo(self.project.revision)
+        self.assertEqual(self.project.snapshot(), before)
+
     def test_duplicate_subscription_copies_qos_and_deployments_and_is_undoable(self):
         self.command({'action': 'set', 'file': self.project.model,
                       'path': ['components', 'analyzer_2', 'inputs', 'copy'],
