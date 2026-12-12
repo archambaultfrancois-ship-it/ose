@@ -1,21 +1,22 @@
 """Authenticated HTTP and WebSocket API with an embedded, offline frontend."""
 import asyncio
 from contextlib import asynccontextmanager
-import csv
-import io
 import logging
-import os
 from pathlib import Path
 import time
 from urllib.parse import urlsplit
 import uuid
 
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import JSONResponse, FileResponse, Response, StreamingResponse
+from fastapi.responses import JSONResponse, FileResponse, Response
 from ose.transport.tcp import RemoteError
 from ose_ws import __version__
 from ose_ws.auth import Auth
 from ose_ws.config import loopback
+from ose_ws.http import body, idempotency_key, public
+from ose_ws.routes.measurements import create_router as measurements_router
+from ose_ws.routes.parameters import create_router as parameters_router
+from ose_ws.routes.recordings import create_router as recordings_router
 from ose_ws.schema.adapter import SchemaAdapter
 from ose_ws.schema.compatibility import diagnose
 from ose_ws.services.connection import ApplicationConnection
@@ -33,20 +34,6 @@ from ose_ws.util import APIError, dumps, loads, opaque, page, public_numbers, re
 
 
 log = logging.getLogger("ose_ws")
-
-
-async def body(request, limit=2 * 1024**2):
-    chunks, size = [], 0
-    async for chunk in request.stream():
-        size += len(chunk)
-        require(size <= limit, "Request body exceeds its size limit.", 413, "BODY_TOO_LARGE")
-        chunks.append(chunk)
-    try:
-        value = loads(b"".join(chunks) or b"{}", max_bytes=limit)
-    except (ValueError, UnicodeDecodeError):
-        raise APIError(400, "INVALID_JSON", "Invalid JSON, duplicate keys, non-finite numbers or excessive structure.") from None
-    require(isinstance(value, dict), "The request body must be a JSON object.", 400)
-    return value
 
 
 def create_app(config):
@@ -96,12 +83,6 @@ def create_app(config):
 
     def session(request, *, mutation=False):
         return auth.get(request, mutation=mutation)
-
-    def key(request):
-        return request.headers.get("idempotency-key")
-
-    def public(value):
-        return JSONResponse(public_numbers(value))
 
     def error_response(request, error):
         return JSONResponse({"error": {"code": error.code, "message": error.message,
@@ -227,7 +208,7 @@ def create_app(config):
         require(collector.error is None and collector.snapshot.get('mode') == 'simulated',
                 'No simulation is connected.', 409)
         require(data.get('epoch') == collector.snapshot.get('epoch'), 'The simulation changed; refresh its status.', 409)
-        return public(await operations.run(signed_in, 'simulation:' + data['epoch'], key(request), data,
+        return public(await operations.run(signed_in, 'simulation:' + data['epoch'], idempotency_key(request), data,
                                           lambda: simulation.execute(data), background=True))
 
     @app.get("/api/v1/flow/schema")
@@ -319,264 +300,11 @@ def create_app(config):
         require(row is not None, "Component not found.", 404)
         return public(row)
 
-    @app.get("/api/v1/measurements")
-    async def measurement_catalogue(request: Request, cursor: str = None, limit: int = 200, search: str = ""):
-        signed_in = session(request)
-        items = [item for item in measurements.catalogue.values()
-                 if signed_in.allows("measurements.read", item["name"]) and search.lower() in item["name"].lower()]
-        # Cursor identity is based on inventory, not constantly changing current values.
-        identities = page(sorted(item["id"] for item in items), cursor, limit)
-        return public({"items": [measurements.catalogue[identity] for identity in identities["items"]], "next": identities["next"],
-                       "observed_at": collector.last_success, "error": collector.error})
+    app.include_router(measurements_router(auth, measurements, collector))
 
-    def measurement_ids(signed_in, ids):
-        require(isinstance(ids, list) and bool(ids), "Select measurement identifiers.")
-        for identity in ids:
-            require(identity in measurements.catalogue, "Measurement not found.", 404)
-            signed_in.check("measurements.read", measurements.catalogue[identity]["name"])
-        return ids
+    app.include_router(recordings_router(auth, recordings, operations))
 
-    @app.post("/api/v1/measurement-watches")
-    async def watch(request: Request):
-        signed_in, data = session(request, mutation=True), await body(request)
-        ids = measurement_ids(signed_in, data.get("measurement_ids"))
-        return measurements.watch(signed_in.actor, ids, data.get("id"))
-
-    @app.delete("/api/v1/measurement-watches/{identity}")
-    async def unwatch(request: Request, identity: str):
-        measurements.unwatch(session(request, mutation=True).actor, identity)
-        return Response(status_code=204)
-
-    @app.get("/api/v1/series")
-    async def series(request: Request, ids: str, start: float = None, end: float = None, max_points: int = 5000, cursor: str = None):
-        selected = measurement_ids(session(request), ids.split(","))
-        require(start is None or end is None or start <= end, "Invalid time window.")
-        require(8 <= max_points <= 5000 and len(selected) <= 128, "Invalid history point or series budget.")
-        matching, next_cursor = measurements.snapshot(selected, cursor)
-        basis = "simulated" if collector.snapshot.get("mode") == "simulated" else "realtime"
-        matching = [segment for segment in matching if segment.get("time_basis", "realtime") == basis]
-        result = await asyncio.to_thread(measurements.render, matching, start, end, max_points, next_cursor)
-        return await asyncio.to_thread(public, result)
-
-    @app.get("/api/v1/series/export")
-    async def series_export(request: Request, ids: str):
-        selected = set(measurement_ids(session(request), ids.split(",")))
-        measurements.evict()
-        # A bounded snapshot protects this download from concurrent buffer eviction.
-        snapshot = [(segment["id"], segment["name"], segment.get("time_basis", "realtime"), list(segment["points"])) for segment in measurements.segments.values()
-                    if segment["measurement_id"] in selected]
-        def stream():
-            output = io.StringIO()
-            writer = csv.writer(output)
-            writer.writerow(["observed_at", "sequence", "segment", "measurement", "value", "quality", "time_basis", "simulated_seconds"])
-            yield output.getvalue()
-            for segment_id, name, basis, points in snapshot:
-                for point in points:
-                    output.seek(0)
-                    output.truncate(0)
-                    from ose_ws.util import timestamp
-                    writer.writerow([timestamp(point[1]) if basis == "realtime" else "", point[0], segment_id, name, point[3], point[4], basis, point[1] if basis == "simulated" else ""])
-                    yield output.getvalue()
-        return StreamingResponse(stream(), media_type="text/csv", headers={"Content-Disposition": 'attachment; filename="observations.csv"'})
-
-    @app.get("/api/v1/recording-points")
-    async def recording_points(request: Request, cursor: str = None, limit: int = 200, search: str = "", kind: str = ""):
-        signed_in = session(request)
-        await recordings.refresh()
-        visible = [dict(point, id=opaque("point", topic)) for topic, point in sorted(recordings.points.items())
-                   if signed_in.allows("recordings.create", point["topic"]) and search.lower() in point["topic"].lower() and (not kind or kind == point.get("kind"))]
-        # Endpoint details are used by the server, never trusted from a browser.
-        for point in visible:
-            point.pop("endpoint", None)
-        return public(page(visible, cursor, limit))
-
-    @app.post("/api/v1/recording-points/refresh")
-    async def recording_refresh(request: Request):
-        signed_in = session(request, mutation=True)
-        require(signed_in.allows("admin") or bool(signed_in.permissions.get("recordings.create")), "Permission denied.", 403)
-        await recordings.refresh(force=True)
-        return {"refreshed_at": utc()}
-
-    @app.get("/api/v1/recording-points/{identity}/schema")
-    async def recording_schema(request: Request, identity: str):
-        signed_in = session(request)
-        await recordings.refresh()
-        require(identity in recordings.point_ids, "Recording point not found.", 404)
-        signed_in.check("recordings.create", recordings.points[recordings.point_ids[identity]]["topic"])
-        desc = await recordings.describe(identity)
-        adapter = await asyncio.to_thread(SchemaAdapter, desc["catalogue"], desc["root"])
-        return await asyncio.to_thread(adapter.description)
-
-    @app.post("/api/v1/recording-filters/validate")
-    async def validate_filter(request: Request):
-        signed_in, data = session(request, mutation=True), await body(request)
-        await recordings.refresh()
-        topic = recordings.point_ids.get(data.get("point_id"))
-        require(topic is not None, "Recording point not found.", 404)
-        signed_in.check("recordings.create", recordings.points[topic]["topic"])
-        require(isinstance(data.get("expression"), str) and len(data["expression"]) <= 16384, "Invalid filter expression.")
-        desc = await recordings.describe(data["point_id"])
-        def validate():
-            from ose.recording.filters import prepare_filter
-            predicate = prepare_filter(desc, data["expression"])
-            predicate.close()
-        await asyncio.to_thread(validate)
-        return {"valid": True, "location": "source"}
-
-    @app.get("/api/v1/recordings")
-    async def list_recordings(request: Request, cursor: str = None, limit: int = 200):
-        signed_in = session(request)
-        visible = [recordings.public(capture, signed_in) for capture in recordings.objects.values()
-                   if recordings.allowed(signed_in, capture, "recordings.read")]
-        identities = page(sorted(c["id"] for c in visible), cursor, limit)
-        return public({"items": [c for c in visible if c["id"] in identities["items"]], "next": identities["next"]})
-
-    @app.post("/api/v1/recordings", status_code=201)
-    async def create_recording(request: Request):
-        signed_in, data = session(request, mutation=True), await body(request)
-        operation = await operations.run(signed_in, "recordings.create", key(request), data, lambda: recordings.create(signed_in, data))
-        return JSONResponse(public_numbers(operation), status_code=201)
-
-    @app.get("/api/v1/recordings/{identity}")
-    async def get_recording(request: Request, identity: str):
-        signed_in = session(request)
-        return public(recordings.public(recordings.get(signed_in, identity), signed_in))
-
-    @app.delete("/api/v1/recordings/{identity}")
-    async def delete_recording(request: Request, identity: str):
-        signed_in, data = session(request, mutation=True), await body(request)
-        require(set(data) == {"delete_files"} and type(data["delete_files"]) is bool,
-                "Choose whether to delete capture files with a boolean delete_files field.")
-        exists = identity in recordings.objects
-        if exists:
-            recordings.get(signed_in, identity, "recordings.delete")
-        else:
-            signed_in.check("recordings.delete", identity)
-        return public(await operations.run(signed_in, f"recordings/{identity}/delete", key(request), data,
-                                           lambda: recordings.delete(signed_in, identity, data["delete_files"]),
-                                           replay_only=not exists))
-
-    @app.patch("/api/v1/recordings/{identity}")
-    async def patch_recording(request: Request, identity: str):
-        signed_in, data = session(request, mutation=True), await body(request)
-        recordings.get(signed_in, identity, "recordings.create")
-        return public(await operations.run(signed_in, f"recordings/{identity}/patch", key(request), data,
-                                           lambda: recordings.patch(signed_in, identity, data)))
-
-    @app.post("/api/v1/recordings/{identity}/start", status_code=202)
-    async def start_recording(request: Request, identity: str):
-        signed_in = session(request, mutation=True)
-        recordings.get(signed_in, identity, "recordings.create")
-        operation = await operations.run(signed_in, f"recordings/{identity}/start", key(request), {},
-                                         lambda: recordings.start(signed_in, identity), background=True)
-        return JSONResponse(operation, status_code=202, headers={"Location": f"/api/v1/operations/{operation['id']}"})
-
-    @app.post("/api/v1/recordings/{identity}/stop", status_code=202)
-    async def stop_recording(request: Request, identity: str):
-        signed_in = session(request, mutation=True)
-        recordings.get(signed_in, identity, "recordings.stop")
-        operation = await operations.run(signed_in, f"recordings/{identity}/stop", key(request), {},
-                                         lambda: recordings.stop(signed_in, identity), background=True, emergency_stop=True)
-        return JSONResponse(operation, status_code=202, headers={"Location": f"/api/v1/operations/{operation['id']}"})
-
-    @app.get("/api/v1/recordings/{identity}/files")
-    async def capture_files(request: Request, identity: str):
-        return public({"items": await recordings.files(session(request), identity)})
-
-    @app.get("/api/v1/files/{identity}/download")
-    async def download(request: Request, identity: str):
-        fd, name = await recordings.open_file(session(request), identity)
-        def stream():
-            with os.fdopen(fd, "rb") as source:
-                while chunk := source.read(65536):
-                    yield chunk
-        return StreamingResponse(stream(), media_type="application/octet-stream",
-                                 headers={"Content-Disposition": f'attachment; filename="{name}"'})
-
-    @app.post("/api/v1/files/{identity}/validate", status_code=202)
-    async def validate_file(request: Request, identity: str):
-        signed_in = session(request, mutation=True)
-        fd, _ = await recordings.open_file(signed_in, identity)
-        os.close(fd)
-        operation = await operations.run(signed_in, f"files/{identity}/validate", key(request), {},
-                                         lambda: recordings.validate_file(signed_in, identity), background=True)
-        return JSONResponse(operation, status_code=202, headers={"Location": f"/api/v1/operations/{operation['id']}"})
-
-    @app.get("/api/v1/parameters")
-    async def parameter_list(request: Request, cursor: str = None, limit: int = 200):
-        signed_in = session(request)
-        if time.monotonic() - parameters.refreshed > 5:
-            await parameters.refresh()
-        items = [{"id": identity, "path": path, "permissions": {"read": signed_in.allows("parameters.read", path),
-                  "write": signed_in.allows("parameters.write", path)}, "permissions_source": "web_policy"}
-                 for identity, path in parameters.inventory.items()
-                 if signed_in.allows("parameters.read", path) or signed_in.allows("parameters.write", path)]
-        return page(items, cursor, limit)
-
-    async def parameter_path(request, identity, permission, *, mutation=False):
-        signed_in = session(request, mutation=mutation)
-        path = await parameters.path(identity)
-        if permission == "parameters.describe":
-            require(signed_in.allows("parameters.read", path) or signed_in.allows("parameters.write", path), "Permission denied.", 403)
-        else:
-            signed_in.check(permission, path)
-        return signed_in, path
-
-    @app.get("/api/v1/parameters/{identity}/schema")
-    async def parameter_schema(request: Request, identity: str):
-        _, path = await parameter_path(request, identity, "parameters.describe")
-        schema = await parameters.schema(path)
-        return await asyncio.to_thread(schema.description)
-
-    @app.get("/api/v1/parameters/{identity}")
-    async def parameter_value(request: Request, identity: str):
-        signed_in, path = await parameter_path(request, identity, "parameters.read")
-        return await parameters.get(path) | {"block_id": identity, "path": path,
-            "permissions": {"read": True, "write": signed_in.allows("parameters.write", path)}, "permissions_source": "web_policy"}
-
-    @app.post("/api/v1/parameters/{identity}/validate")
-    async def parameter_validate(request: Request, identity: str):
-        _, path = await parameter_path(request, identity, "parameters.describe", mutation=True)
-        return await parameters.validate(path, await body(request))
-
-    @app.put("/api/v1/parameters/{identity}")
-    async def parameter_set(request: Request, identity: str):
-        signed_in, path = await parameter_path(request, identity, "parameters.write", mutation=True)
-        data = await body(request)
-        # Access is checked before looking up an existing idempotency result.
-        return public(await operations.run(signed_in, f"parameters/{identity}", key(request), data, lambda: parameters.set(path, data)))
-
-    @app.post("/api/v1/parameter-imports/preview")
-    async def import_preview(request: Request):
-        signed_in = session(request, mutation=True)
-        document = await body(request, 16 * 1024**2)
-        return await parameters.preview_import(signed_in, document)
-
-    @app.post("/api/v1/parameter-imports/{identity}/apply", status_code=202)
-    async def apply_import(request: Request, identity: str):
-        signed_in = session(request, mutation=True)
-        # Resolve idempotency before the volatile import plan: retries after a server
-        # restart must return the durable operation rather than dispatch again.
-        async def effect():
-            plan = parameters.import_plan(signed_in, identity)
-            for block in plan["blocks"]:
-                signed_in.check("parameters.write", block["path"])
-            return await parameters.apply_import(signed_in, plan)
-        operation = await operations.run(signed_in, f"parameter-imports/{identity}/apply", key(request), {}, effect, background=True)
-        return JSONResponse(operation, status_code=202, headers={"Location": f"/api/v1/operations/{operation['id']}"})
-
-    @app.post("/api/v1/parameter-exports")
-    async def export_parameters(request: Request):
-        signed_in, data = session(request, mutation=True), await body(request)
-        require(isinstance(data.get("block_ids"), list) and len(data["block_ids"]) <= 4096, "Select blocks to export.")
-        values = {}
-        for identity in data["block_ids"]:
-            path = await parameters.path(identity)
-            signed_in.check("parameters.read", path)
-            value = await parameters.get(path)
-            schema = await parameters.schema(path)
-            values[path] = schema.convert(value["value"], to_web=False)
-        return Response(dumps(values), media_type="application/json", headers={"Content-Disposition": 'attachment; filename="parameters.json"'})
+    app.include_router(parameters_router(auth, parameters, operations))
 
     @app.get("/api/v1/operations")
     async def operation_list(request: Request, cursor: str = None, limit: int = 200):
@@ -644,7 +372,7 @@ def create_app(config):
             elif stream == "components":
                 signed_in.check("components.read")
             elif stream == "measurements":
-                measurement_ids(signed_in, selection)
+                measurements.authorize_selection(signed_in, selection)
             elif stream == "parameters":
                 require(isinstance(selection, list), "Select parameter block identifiers.")
                 for identity in selection:

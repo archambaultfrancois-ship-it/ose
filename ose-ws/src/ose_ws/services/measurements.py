@@ -23,6 +23,13 @@ class MeasurementStore:
         self.allocated_bytes = 0
         self.last_simulation_snapshot = None
 
+    def authorize_selection(self, signed_in, ids):
+        require(isinstance(ids, list) and bool(ids), "Select measurement identifiers.")
+        for identity in ids:
+            require(identity in self.catalogue, "Measurement not found.", 404)
+            signed_in.check("measurements.read", self.catalogue[identity]["name"])
+        return ids
+
     def active(self):
         now = time.monotonic()
         self.watches = {key: value for key, value in self.watches.items() if value["until"] > now}
