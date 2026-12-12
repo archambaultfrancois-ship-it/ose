@@ -121,6 +121,7 @@ describe('assisted graph connections', () => {
     await flushPromises()
     await wrapper!.findAll('button').find(button => button.text() === 'Insert component')!.trigger('click')
     const form = wrapper!.get('form[aria-label="Insert component on subscription"]')
+    await form.get('select').setValue('filter')
     expect(form.text()).toContain('source.out → filter.input')
     expect(form.text()).toContain('filter.out → compute.input')
     const validation = vi.spyOn(store, 'validate').mockResolvedValue(undefined)
@@ -133,6 +134,24 @@ describe('assisted graph connections', () => {
     await form.trigger('submit')
     expect(command).toHaveBeenCalledWith({ action: 'insert_component', subscription: 'existing',
       component: 'filter', input: 'input', output: 'out', name: 'existing_in' })
+  })
+  it('lets the user name a new component when neither endpoint can be reused', async () => {
+    const { store, command } = await graph()
+    store.project.validation = { revision: 'r1', connection_contracts: [report()] }
+    store.select('model.json', ['subscriptions', '0'])
+    await flushPromises()
+    await wrapper!.findAll('button').find(button => button.text() === 'Insert component')!.trigger('click')
+    const form = wrapper!.get('form[aria-label="Insert component on subscription"]')
+    const name = form.get('label').get('input')
+    expect(document.activeElement).toBe(name.element)
+    await name.setValue('source')
+    expect(form.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+    await name.setValue('  relay  ')
+    expect(form.text()).toContain('source.out → relay.in')
+    expect(form.text()).toContain('relay.out → compute.input')
+    await form.trigger('submit')
+    expect(command).toHaveBeenCalledExactlyOnceWith({ action: 'insert_component', subscription: 'existing',
+      name: 'existing_in', component: 'relay', create: true })
   })
   it('marks drag destinations and explains rejected ports without creating commands', async () => {
     const { flow, command, store } = await graph()

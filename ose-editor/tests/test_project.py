@@ -110,6 +110,33 @@ class ProjectTests(unittest.TestCase):
         self.project.undo(self.project.revision)
         self.assertEqual(self.project.snapshot(), before)
 
+    def test_insert_named_component_creates_ports_and_deployments_in_one_change(self):
+        source = self.model()['components']['sensor_1']['outputs']['signal']
+        schema = self.model()['schemas']
+        before = self.project.snapshot()
+        original = self.model()['subscriptions'][0]
+        command = dict(action='insert_component', subscription=original['id'], name='upstream',
+                       component='relay', create=True)
+        with self.assertRaisesRegex(ValueError, 'Validate the current revision'):
+            self.project.prepare(command, self.project.revision)
+        self.project.last_validation = dict(revision=self.project.revision, connection_contracts=[
+            dict(root=source['root'], publisher_schema=schema, consumer_schema=schema, compatible=True)])
+        with self.assertRaisesRegex(ValueError, 'unique component name'):
+            self.project.prepare({**command, 'component': 'sensor_1'}, self.project.revision)
+        self.assertEqual(self.project.snapshot(), before)
+        self.command(command)
+        model = self.model()
+        self.assertEqual(model['components']['relay'], {
+            'inputs': {'in': {'root': source['root'], 'activates': {'message': ['out']}}},
+            'outputs': {'out': {'root': source['root']}}})
+        self.assertEqual(model['subscriptions'][0], {**original, 'from': 'relay.out'})
+        self.assertEqual(model['subscriptions'][-1], {'id': 'upstream', 'from': original['from'], 'to': 'relay.in'})
+        for file in self.project.deployments:
+            self.assertEqual(loads(self.project.document(file).text)['components']['relay'],
+                             {'container': {'language': 'python', 'handler': 'components/relay/handler.py'}})
+        self.project.undo(self.project.revision)
+        self.assertEqual(self.project.snapshot(), before)
+
     def test_move_publisher_to_external_topic_checks_existing_routes(self):
         self.command({'action': 'set', 'file': self.project.model,
                       'path': ['external_topics'], 'literal': '{"test.signal":{"root":"SignalBlock"}}'})

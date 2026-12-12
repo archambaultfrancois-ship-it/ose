@@ -396,20 +396,13 @@ class Project:
                     if field not in previous or previous[field] != value:
                         self.json_set(self.model, [*path, field], value)
         elif action == 'add_component':
-            name = command['name']
             model = loads(self.document(self.model).text)
-            if not name or '.' in name or name in model.get('components', {}) or name in model.get('subsystems', {}):
-                raise ValueError('Use a unique component name without dots')
             source = command.get('copy')
             if source:
                 value = deepcopy(model['components'][source])
             else:
                 value = {'inputs': {'clock': {'kind': 'timer', 'timer': {'mode': 'periodic', 'delay': .1}}}, 'outputs': {}}
-            self.json_set(self.model, ['components', name], value)
-            for key in self.deployments:
-                deployment = loads(self.document(key).text)
-                execution = deepcopy(deployment['components'][source]) if source and source in deployment.get('components', {}) else {'container': {'language': 'python', 'handler': f'components/{name}/handler.py'}}
-                self.json_set(key, ['components', name], execution)
+            self._add_component(model, command['name'], value, source)
         elif action == 'remove_component':
             name = command['name']
             from .subsystems import require_private
@@ -440,24 +433,52 @@ class Project:
             original = subs[index]
             source_field = 'from_topic' if 'from_topic' in original else 'from'
             component = command['component']
-            if component in (original.get('from', '').partition('.')[0], original['to'].partition('.')[0]):
-                raise ValueError('Choose an intermediate component distinct from both endpoints')
-            node = self.connection_model()['components'].get(component, {})
-            if command['input'] not in node.get('inputs', {}) or command['output'] not in node.get('outputs', {}):
-                raise ValueError('Choose an input and output on the intermediate component')
+            create = command.get('create', False)
+            if type(create) is not bool:
+                raise ValueError('Create must be boolean')
             new_id = command['name']
             if not isinstance(new_id, str) or not new_id.strip() or any(sub['id'] == new_id for sub in subs):
                 raise ValueError('Choose a nonempty, unique upstream subscription ID')
-            upstream = {'id': new_id, source_field: original[source_field], 'to': component + '.' + command['input']}
+            connection_model = self.connection_model()
+            if create:
+                from .subsystems import name
+                name(component)
+                self._check_connection(original, require_contract=True)
+                input_port, output_port = 'in', 'out'
+                if source_field == 'from_topic':
+                    description = connection_model['external_topics'][original[source_field]]
+                else:
+                    source, port = original[source_field].split('.')
+                    description = connection_model['components'][source]['outputs'][port]
+                contract = {'root': description['root']}
+                if 'schema' in description:
+                    schema = description['schema']
+                    if source_field == 'from' and source in model.get('subsystems', {}):
+                        schema_path = self.document(self.root_model).path.parent / schema
+                        schema = os.path.relpath(schema_path, self.document(self.model).path.parent)
+                    contract['schema'] = schema
+                value = {'inputs': {input_port: {**contract, 'activates': {'message': [output_port]}}},
+                         'outputs': {output_port: contract}}
+                self._add_component(model, component, value)
+            else:
+                if component in (original.get('from', '').partition('.')[0], original['to'].partition('.')[0]):
+                    raise ValueError('Choose an intermediate component distinct from both endpoints')
+                input_port, output_port = command['input'], command['output']
+                node = connection_model['components'].get(component, {})
+                if input_port not in node.get('inputs', {}) or output_port not in node.get('outputs', {}):
+                    raise ValueError('Choose an input and output on the intermediate component')
+            upstream = {'id': new_id, source_field: original[source_field], 'to': component + '.' + input_port}
             self._inherit_reception(upstream, subs)
             path = ['subscriptions', str(index)]
             if source_field == 'from_topic':
                 self.json_set(self.model, [*path, source_field], remove=True)
-            publisher = component + '.' + command['output']
+            publisher = component + '.' + output_port
             self.json_set(self.model, [*path, 'from'], publisher)
             self.json_set(self.model, ['subscriptions', '-'], upstream)
-            self._check_connection(upstream, require_contract=True)
-            self._check_connection({'from': publisher, 'to': original['to']}, require_contract=True)
+            # A new component receives and publishes with the original publisher's
+            # schema. The original contract check covers the downstream leg.
+            self._check_connection(upstream, require_contract=not create)
+            self._check_connection({'from': publisher, 'to': original['to']}, require_contract=not create)
         elif action == 'duplicate_subscription':
             model = loads(self.document(self.model).text)
             subs = model.get('subscriptions', [])
@@ -603,6 +624,17 @@ class Project:
                 policy = SubscriptionPolicy.resolve(sub.get('qos'), transport)
                 resolved.append({'to': target, 'policy': policy.to_dict()})
             reception_policies(resolved)
+
+    def _add_component(self, model, name, value, source=None):
+        from .subsystems import set_member
+        if not isinstance(name, str) or not name.strip() or '.' in name or name in model.get('components', {}) or name in model.get('subsystems', {}):
+            raise ValueError('Use a unique component name without dots')
+        self.json_set(self.model, ['components', name], value)
+        for key in self.deployments:
+            components = loads(self.document(key).text).get('components', {})
+            execution = deepcopy(components[source]) if source and source in components else {
+                'container': {'language': 'python', 'handler': f'components/{name}/handler.py'}}
+            set_member(self, key, 'components', name, execution)
 
     def application_model(self):
         model = loads(self.document(self.model).text)

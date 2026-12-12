@@ -287,8 +287,10 @@ preview. The link keeps its ID and deployment settings. Moving to an input
 with other publishers adopts that input's shared reception settings.
 
 Select a subscription in the graph and choose **Insert component** to route it
-through an existing component's message input and output. The form shows both
-links and their reception policies. **Check SDL contracts** validates the current
+through a new or existing component. Enter a component name to create ports
+`in` and `out` with the publisher's SDL schema and a message activation between
+them, or select an existing component and its ports. The form shows both links
+and their reception policies. **Check SDL contracts** validates the current
 revision when needed. **Preview insertion** prepares one undoable change.
 The downstream link keeps the original ID, QoS and deployment settings. The
 upstream link gets a new ID, inherits the selected input's reception policy
