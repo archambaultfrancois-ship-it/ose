@@ -28,7 +28,7 @@ def udp_frame(payload, source_port, packet_id):
    source_mac = bytes.fromhex("02000000000a")
    target_mac = bytes.fromhex("020000000014")
    udp_length = 8 + len(payload)
-   udp = struct.pack("!HHHH", source_port, 47000, udp_length, 0) + payload
+   udp = struct.pack("!HHHH", source_port, 55001, udp_length, 0) + payload
    ip_header = struct.pack("!BBHHHBBH4s4s", 0x45, 0, 20 + udp_length,
       packet_id, 0x4000, 64, 17, 0, source_ip, target_ip)
    ip_header = ip_header[:10] + struct.pack("!H", checksum(ip_header)) + ip_header[12:]

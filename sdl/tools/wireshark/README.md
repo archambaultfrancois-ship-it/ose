@@ -89,7 +89,7 @@ make -C tools/wireshark
 ```
 
 Install `sdl.so` in that version's external plugin directory. Select
-**Decode As… → SDL2 Wire (C)** (`tshark -d udp.port==47000,sdl`). The Makefile supports `PLUGIN_SUFFIX=.dll`
+**Decode As… → SDL2 Wire (C)** (`tshark -d udp.port==55001,sdl`). The Makefile supports `PLUGIN_SUFFIX=.dll`
 where the platform/toolchain supports shared modules. Development headers are
 required; this plugin is not compiled by the main runtime suite.
 The standalone adapter/runtime remain C99; the plugin uses C11 to accommodate
@@ -101,7 +101,7 @@ and heuristic callback types expected by newer Wireshark releases.
 [`sdl-demo.pcap`](sdl-demo.pcap) contains one opening catalogue and five valid
 data packets. [`sdl-robustness.pcapng`](sdl-robustness.pcapng) adds three invalid
 data packets (boolean, invalid optional count, truncation). They use UDP destination
-port 47000. Valid values include enums, complex samples, nested arrays, Unicode,
+port 55001. Valid values include enums, complex samples, nested arrays, Unicode,
 NUL text, floating-point boundaries, and an empty message.
 
 Regenerate both from the repository root:

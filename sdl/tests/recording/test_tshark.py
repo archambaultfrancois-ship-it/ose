@@ -49,7 +49,7 @@ class TsharkTests(unittest.TestCase):
             path = ROOT / 'tools/wireshark' / name
             rows = self.dissect(path, fields)
             self.assertEqual(rows, self.dissect(path, fields, two=True))
-            self.assertEqual(rows, self.dissect(path, fields, extra=['-d', 'udp.port==47000,sdl']))
+            self.assertEqual(rows, self.dissect(path, fields, extra=['-d', 'udp.port==55001,sdl']))
             self.assertEqual(len(rows), count)
             self.assertTrue(all(row[1] == 'SDL2' for row in rows))
             self.assertEqual(sum(bool(row[3]) for row in rows), malformed)
