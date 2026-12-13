@@ -178,6 +178,12 @@ class PolicyTests(unittest.TestCase):
                 killpg.assert_called_once_with(child.pid, watch.signal.SIGTERM)
                 child.wait.assert_called_once_with(timeout=10)
 
+    def test_invalid_commit_subjects(self):
+        for subject in (None, '', 'fix: no scope', 'fix(cli): edit\nbody',
+                        'fix(cli): edit [skip ci]', 'fix(cli): ' + 'x' * 63):
+            with self.subTest(subject=subject), self.assertRaises(RuntimeError):
+                watch.checked_subject(subject)
+
     def test_publication_is_normal_push_and_reports_commit(self):
         with tempfile.TemporaryDirectory() as directory:
             args = watch.argparse.Namespace(repo=Path(directory))
@@ -196,9 +202,11 @@ class PolicyTests(unittest.TestCase):
                     return ' M fixed.py'
                 return ''
             with patch.object(watch, 'command', side_effect=command), \
-                    patch.object(watch, 'codex_repair', return_value={'tests_passed': ['make target']}), \
+                    patch.object(watch, 'codex_repair', return_value={
+                        'tests_passed': ['make target'], 'commit_subject': 'fix(cli): restore help'}), \
                     patch.object(watch, 'log'):
                 result = watch.repair(args, Path(directory), 'owner/repo', 'head', {}, 1)
+            self.assertIn(['git', 'commit', '-m', 'fix(cli): restore help'], calls)
             self.assertIn(['git', 'push', 'origin', 'HEAD:main'], calls)
             self.assertEqual(result['sha'], 'published')
             self.assertEqual(result['tests_reported'], ['make target'])
@@ -216,7 +224,8 @@ class PolicyTests(unittest.TestCase):
                 if arguments[:3] == ['git', 'status', '--porcelain']:
                     return ' M fixed.py'
                 return ''
-            with patch.object(watch, 'command', side_effect=command), patch.object(watch, 'codex_repair'):
+            with patch.object(watch, 'command', side_effect=command), patch.object(
+                    watch, 'codex_repair', return_value={'commit_subject': 'fix(cli): restore help'}):
                 with self.assertRaisesRegex(RuntimeError, 'main changed during repair'):
                     watch.repair(args, Path(directory), 'owner/repo', 'head', {}, 1)
             self.assertFalse(any(c[:2] == ['git', 'push'] for c in calls))

@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import sys
@@ -95,6 +96,15 @@ def observe(repo):
     return sha, active, latest
 
 
+def checked_subject(subject):
+    pattern = (r'(feat|fix|test|refactor|perf|docs|build|ci|chore|revert)'
+               r'\([a-z][a-z0-9-]*\): [A-Za-z][^\[\]]+')
+    if (not isinstance(subject, str) or len(subject) > 72 or
+            not subject.isprintable() or not re.fullmatch(pattern, subject)):
+        raise RuntimeError('Invalid watchdog commit subject')
+    return subject
+
+
 def codex_repair(worktree, prompt, output):
     # Keep agent edits in its own worktree. Only this controller may publish.
     report = output.with_suffix('.report.json')
@@ -102,8 +112,9 @@ def codex_repair(worktree, prompt, output):
     schema.write_text(json.dumps({'type': 'object', 'additionalProperties': False,
         'properties': {'status': {'type': 'string', 'enum': ['fixed', 'blocked']},
                        'summary': {'type': 'string'},
+                       'commit_subject': {'type': 'string'},
                        'tests_passed': {'type': 'array', 'items': {'type': 'string'}}},
-        'required': ['status', 'summary', 'tests_passed']}))
+        'required': ['status', 'summary', 'commit_subject', 'tests_passed']}))
     args = ['codex', 'exec', '--sandbox', 'workspace-write', '-c',
             'approval_policy="never"', '-c', 'sandbox_workspace_write.network_access=true',
             '--cd', str(worktree), '--color', 'never',
@@ -155,6 +166,9 @@ If blocked or unable to verify a real fix, leave no changes and explain why.
 Return the required JSON: status fixed only when relevant tests actually passed;
 tests_passed lists the exact successful commands, summary explains root cause,
 changed files and limitations. Otherwise return status blocked with no changes.
+For a fix, set commit_subject to a specific non-breaking Conventional Commit
+subject following AGENTS.md. Use an empty string if blocked. Never copy log
+text into the subject or include CI directives. Block breaking changes.
 The controller will validate the diff, commit and push only if main is unchanged.
 '''
     output = directory / f'{name}.log'
@@ -167,7 +181,7 @@ The controller will validate the diff, commit and push only if main is unchanged
     command(['git', 'diff', '--check'], worktree)
     command(['git', 'add', '-A'], worktree)
     command(['git', 'diff', '--cached', '--check'], worktree)
-    command(['git', 'commit', '-m', 'fix(ci): repair failure detected by local watchdog'], worktree)
+    command(['git', 'commit', '-m', checked_subject(result.get('commit_subject'))], worktree)
     command(['git', 'fetch', 'origin', 'main'], worktree)
     if command(['git', 'rev-parse', 'origin/main'], worktree) != sha:
         raise RuntimeError(f'main changed during repair; fix retained in {worktree}, no push')
