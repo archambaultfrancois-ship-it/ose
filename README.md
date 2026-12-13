@@ -4,7 +4,35 @@
   <img src="docs/branding/ose-banner.svg" alt="OSE — Orchestration, Simulation, Exécution" width="960">
 </p>
 
-The `ose` repository contains six projects that evolve together:
+OSE lets you **simulate and deploy the same software components**. Define how
+sensors, processing code, and controllers exchange messages with SDL contracts.
+Run those components with a virtual clock to reproduce a scenario, then run them
+in real time locally or across machines.
+
+## Try it with Vibration Watch
+
+Two simulated sensors in C generate vibration signals. Rust analyzers measure
+their intensity, and a Python component raises an alarm when the threshold is
+exceeded. The demo runs on your computer without sensor hardware.
+
+```mermaid
+flowchart LR
+    S1[Sensor 1 · C] --> A1[Analyzer 1 · Rust]
+    S2[Sensor 2 · C] --> A2[Analyzer 2 · Rust]
+    A1 --> AL[Alarm · Python]
+    A2 --> AL
+    AL --> O[Display · Python]
+```
+
+Run the same scenario with one and four simulation workers and compare the
+logical traces byte for byte. With the same model, inputs, executables,
+parameters, and initial state, deterministic components produce identical traces
+in a compatible environment. Then run the application in real time and change
+the alarm threshold from the web console while it is running.
+
+**[Run the demo](docs/quick-start.md)**
+
+## What's in the repository
 
 - **[SDL](sdl/README.md)** (Schema Design Language) generates message codecs
   for C99, Rust, Python, Java, Ada, and Matlab/Octave. It also provides catalogue filtering,
@@ -23,11 +51,6 @@ The `ose` repository contains six projects that evolve together:
   with C sensors, Rust analyzers, Python alarms, and local, simulated or distributed execution.
 - **[Thermal Workshop](thermal-workshop/README.md)** is an ose ws load application
   with 20 components, feedback control loops and variable nested SDL messages.
-
-New to OSE? Follow the **[beginner quick start](docs/quick-start.md)**
-to run Vibration Watch, compare simulations, inspect live measurements and change
-an alarm threshold. Optional workshops cover the web console, recording/replay
-and distributed component replacement.
 
 Pour créer une application depuis un dossier vide, suivez le
 **[tutoriel en français : une calculatrice OSE en C](docs/tutoriel-application-c.md)**.
