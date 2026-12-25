@@ -267,10 +267,69 @@ platform and the application source directory to the standalone test:
 python3 tools/release/check_thermal.py /path/to/ose-installer.sh /path/to/thermal-workshop
 ```
 
-The test driver needs Python 3.10+ and the host C compiler. It installs the
-Python/C SDK in a temporary directory, builds the nominal deployment and runs
-two simulations of two virtual seconds each. It compares all four analyzers'
-reference PCAPNG records with the publication trace, then checks the exact
-decoded messages and timestamps for sequences 3–5 from cells 1 and 2 in a
-filtered PCAPNG. The release workflow runs it on a separate Linux runner with
-only loopback networking, the installer, application sources and test script.
+The driver requires Python 3.10+ and a host C compiler. It installs the Python/C
+SDK offline and copies the nominal application sources into a temporary directory.
+The release workflow runs it on a separate Linux runner with only loopback
+networking, the installer, application sources and test script. Pass
+`--summary FILE` to append the commands and results as Markdown.
+
+### Thermal Workshop walkthrough
+
+After installation, run these commands from the copied application directory
+with the installed `ose` on PATH. The five checks share one build and four runs
+of two virtual seconds each.
+
+1. **Follow a measurement from sensor to actuator.** Each cell's Python plant
+   publishes a frame. Its C analyzer, Python controller and Python actuator
+   carry the same application ID through analysis, command and applied power.
+   The test matches the trace publications against the recorded analyses.
+
+   ```sh
+   ose validate --model model.json --deployment deployment.json
+   ose build --model model.json --deployment deployment.json --build-dir build
+   ose run --plan build/plan.json --mode simulated --duration 2 --workers 1 \
+     --trace simulation.jsonl --record 'cell_*.plant:frame' \
+     --record 'cell_*.analyzer:analysis' --record-file reference.pcapng
+   ```
+
+2. **Select cells and sequences at capture time.** Inspect the six analyses
+   for cells 1 and 2, sequences 3 through 5. Their decoded contents and virtual
+   timestamps must match the reference.
+
+   ```sh
+   ose run --plan build/plan.json --mode simulated --duration 2 --workers 4 \
+     --record 'cell_[12].analyzer:analysis, header.sequence >= 3 && header.sequence <= 5' \
+     --record-file filtered.pcapng
+   ose app record inspect filtered.pcapng --check --summary
+   ose app record inspect filtered.pcapng --full
+   ```
+
+3. **Check deterministic simulation.** Compare `trace_sha256` in the two run
+   summaries. One and four workers must produce the same logical trace, even
+   with different recording selections.
+
+4. **Replace live producers with recorded frames.** Select only sensor topics
+   from the reference, so the C analyzers recompute their results. Compare
+   decoded analyses by cell and sequence. Replay shifts the virtual clock
+   origin to the first recorded frame.
+
+   ```sh
+   set --
+   for cell in 1 2 3 4; do
+     topic="cell_${cell}.plant:frame"
+     set -- "$@" --map "$topic=$topic" --disable-component "cell_${cell}.plant"
+   done
+   ose replay reference.pcapng --plan build/plan.json --mode simulated --duration 2 \
+     "$@" --record 'cell_*.analyzer:analysis' --record-file replayed.pcapng
+   ```
+
+5. **Observe degraded operation.** Disable the second plant at startup.
+   Supervision must keep publishing fleet reports. The last report must list
+   exactly cells 1, 3 and 4.
+
+   ```sh
+   ose run --plan build/plan.json --mode simulated --duration 2 \
+     --disable-component cell_2.plant --record 'supervision.fusion:report' \
+     --record-file degraded.pcapng
+   ose app record inspect degraded.pcapng --format json --full
+   ```

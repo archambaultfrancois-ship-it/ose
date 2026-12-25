@@ -57,9 +57,9 @@ jobs:
       - name: Verify the installer checksum
         working-directory: installer
         run: sha256sum -c *.sh.sha256
-      - name: Run Thermal Workshop and check filtered PCAPNG captures offline
+      - name: Run the five Thermal Workshop scenarios offline
         run: |
           sudo unshare --net sh -ec '
             ip link set lo up
-            exec sudo -u "$1" -- /usr/bin/python3 -I tools/release/check_thermal.py installer/*.sh thermal-workshop
-          ' sh "$(id -un)"
+            exec sudo -u "$1" -- /usr/bin/python3 -I tools/release/check_thermal.py installer/*.sh thermal-workshop --summary "$2"
+          ' sh "$(id -un)" "$GITHUB_STEP_SUMMARY"
