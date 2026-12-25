@@ -3,9 +3,9 @@ run-name: Framework release (${{ github.ref_name }})
 on:
   workflow_dispatch:
   push:
-    paths: ['tools/release/**', 'ose/**', 'sdl/**', 'ose-ws/src/**', 'ose-ws/requirements.lock', 'ose-editor/**', 'Makefile', '.github/workflows/release.yml']
+    paths: ['thermal-workshop/**', 'tools/release/**', 'ose/**', 'sdl/**', 'ose-ws/src/**', 'ose-ws/requirements.lock', 'ose-editor/**', 'Makefile', '.github/workflows/release.yml']
   pull_request:
-    paths: ['tools/release/**', 'ose/**', 'sdl/**', 'ose-ws/src/**', 'ose-ws/requirements.lock', 'ose-editor/**', 'Makefile', '.github/workflows/release.yml']
+    paths: ['thermal-workshop/**', 'tools/release/**', 'ose/**', 'sdl/**', 'ose-ws/src/**', 'ose-ws/requirements.lock', 'ose-editor/**', 'Makefile', '.github/workflows/release.yml']
 jobs:
   release:
     runs-on: ubuntu-22.04
@@ -29,3 +29,37 @@ jobs:
         with:
           name: ose-linux-python-${{ matrix.python }}
           path: build/releases/*
+      - name: Package external test inputs
+        if: matrix.python == '3.13'
+        uses: actions/upload-artifact@v4
+        with:
+          name: thermal-acceptance-sources
+          path: |
+            thermal-workshop/model.json
+            thermal-workshop/deployment.json
+            thermal-workshop/components/
+            thermal-workshop/schemas/
+            thermal-workshop/subsystems/
+            tools/release/check_thermal.py
+
+  thermal-acceptance:
+    needs: release
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: thermal-acceptance-sources
+      - uses: actions/download-artifact@v4
+        with:
+          name: ose-linux-python-3.13
+          path: installer
+      - name: Verify the installer checksum
+        working-directory: installer
+        run: sha256sum -c *.sh.sha256
+      - name: Run Thermal Workshop and check filtered PCAPNG captures offline
+        run: |
+          sudo unshare --net sh -ec '
+            ip link set lo up
+            exec sudo -u "$1" -- /usr/bin/python3 -I tools/release/check_thermal.py installer/*.sh thermal-workshop
+          ' sh "$(id -un)"

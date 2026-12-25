@@ -259,3 +259,18 @@ Rust component/client SDK unit tests run offline against the bundled resources.
 Separately, `ose/tests/installed_sdk.py` checks the installed wheel outside the
 source path, builds selected language SDKs and executes one CH/2 timer callback
 per selected language. Its default selection includes all five languages.
+
+To qualify a bundle against Thermal Workshop, pass the installer for the host
+platform and the application source directory to the standalone test:
+
+```sh
+python3 tools/release/check_thermal.py /path/to/ose-installer.sh /path/to/thermal-workshop
+```
+
+The test driver needs Python 3.10+ and the host C compiler. It installs the
+Python/C SDK in a temporary directory, builds the nominal deployment and runs
+two simulations of two virtual seconds each. It compares all four analyzers'
+reference PCAPNG records with the publication trace, then checks the exact
+decoded messages and timestamps for sequences 3–5 from cells 1 and 2 in a
+filtered PCAPNG. The release workflow runs it on a separate Linux runner with
+only loopback networking, the installer, application sources and test script.
