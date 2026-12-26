@@ -10,6 +10,7 @@ type Simulation = {
   result?: { time_ns: string; ticks: number; publications: number; stop_reason: string }
 }
 
+const emit = defineEmits<{ timeline: [run: Simulation] }>()
 const props = defineProps<{ deployment?: string }>()
 const store = useProject()
 const run = ref<Simulation | null>(null), deployment = ref(''), duration = ref<number | string>(3)
@@ -110,6 +111,7 @@ async function download() {
       <p v-if="run.error" role="alert" class="error">{{ run.error }}</p>
       <p v-if="run.result">{{ Number(run.result.time_ns) / 1e9 }} simulated seconds · {{ run.result.ticks }} ticks · {{ run.result.publications }} publications · {{ run.result.stop_reason }}</p>
       <pre class="simulation-log" tabindex="0" aria-label="Simulation log">{{ run.log || 'Waiting for process output…' }}</pre>
+      <Button v-if="run.trace" type="button" label="Open timeline" @click="emit('timeline', run)" />
       <Button v-if="run.trace" type="button" label="Download trace" severity="secondary" @click="download" />
     </template>
   </section>

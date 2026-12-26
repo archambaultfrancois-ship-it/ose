@@ -22,6 +22,7 @@ import type { NavigationTarget } from './navigation'
 import NavigationPalette from './components/NavigationPalette.vue'
 import DiagnosticsView from './components/DiagnosticsView.vue'
 import ProjectStarter from './components/ProjectStarter.vue'
+import SimulationTimeline from './components/SimulationTimeline.vue'
 import SimulationPanel from './components/SimulationPanel.vue'
 import { currentDiagnostics } from './diagnostics'
 const store = useProject(), view = ref('Graph'), filter = ref(''), deployment = ref(''), bottom = ref('Diagnostics'), changes = ref<any[]>([]), usages = ref<any[]>([])
@@ -40,6 +41,23 @@ const contractVisible = computed(() => modelSelection.value && (selectionObject.
 const sourceTarget = ref<SourceTarget>()
 const paletteOpen = ref(false), navigationRequest = ref(0)
 let sourceRequest = 0
+const timeline = ref<{ id: string; revision: string; deployment: string; state: string }>()
+function openTimeline(run: NonNullable<typeof timeline.value>) {
+  timeline.value = run
+  simulationOpen.value = false
+  diagnosticsOpen.value = true
+  diagnosticsHeight.value = Math.max(350, diagnosticsHeight.value)
+  bottom.value = 'Timeline'
+  view.value = 'Graph'
+}
+function locateComponent(name: string) {
+  const segments = name.split('.')
+  const component = segments.pop()!
+  const root = store.project.root_model
+  store.openModel(root)
+  for (const segment of segments) store.openSubsystem(segment)
+  navigate({ file: store.project.model, path: ['components', component] })
+}
 function navigate(target: NavigationTarget, source = false) {
   if (!store.project?.documents[target.file]) return
   const path = target.path || [], doc = store.project.documents[target.file]
@@ -149,8 +167,10 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', navigationShortcut
       <section class="main-workspace"><nav class="workspace-tabs"><button v-if="!componentMode" class="panel-toggle" :aria-expanded="explorerOpen" aria-controls="project-explorer" @click="explorerOpen = !explorerOpen">Project</button><button v-for="tab in ['Graph', 'Tables', 'Sources']" :key="tab" :class="{ active: view === tab }" @click="view = tab">{{ tab }}</button><div class="history-actions"><Button label="Undo" size="small" severity="secondary" :disabled="!store.project.can_undo" @click="store.history()" /><Button label="Redo" size="small" severity="secondary" :disabled="!store.project.can_redo" @click="store.history(true)" /></div><button class="panel-toggle" :aria-expanded="inspectorOpen" aria-controls="property-inspector" @click="inspectorOpen = !inspectorOpen">Inspector</button></nav>
         <div class="workspace-content"><GraphView v-if="view === 'Graph'" :navigation-request="navigationRequest" @add-component="addComponent" @simulate="simulationOpen = true" @open-handler="openHandler" /><TablesView v-else-if="view === 'Tables'" /><SourceEditor v-else-if="store.selection" :file="store.selection.file" :format="selected?.format || 'json'" :target="sourceTarget" /></div>
         <div v-if="diagnosticsOpen" class="panel-resizer horizontal" role="separator" tabindex="0" aria-label="Resize diagnostics" aria-orientation="horizontal" :aria-valuenow="diagnosticsHeight" :aria-valuemin="110" :aria-valuemax="500" @pointerdown="resize($event, 'diagnostics')" @keydown="resizeKey($event, 'diagnostics')" />
-        <section class="diagnostics-panel" :class="{ collapsed: !diagnosticsOpen }" :style="diagnosticsOpen ? { height: diagnosticsHeight + 'px' } : {}"><nav><button v-for="tab in ['Diagnostics', 'Changes', 'Usages']" :key="tab" :class="{ active: bottom === tab }" @click="tab === 'Changes' ? showChanges() : tab === 'Usages' ? showUsages() : (bottom = tab, diagnosticsOpen = true)">{{ tab }}<span v-if="tab === 'Diagnostics'">{{ errors.length }}</span></button><button class="diagnostics-toggle" :aria-expanded="diagnosticsOpen" aria-controls="diagnostics-content" @click="diagnosticsOpen = !diagnosticsOpen">{{ diagnosticsOpen ? 'Collapse' : 'Expand' }}</button><div v-if="store.job && ['queued', 'running'].includes(store.job.status)" class="job-progress">{{ store.job.progress || 'Validating…' }}<Button label="Cancel" variant="text" size="small" @click="store.cancel" /></div></nav>
-          <div v-show="diagnosticsOpen" id="diagnostics-content" class="diagnostics-content"><template v-if="bottom === 'Diagnostics'"><p v-if="!errors.length" class="empty-state">{{ validationState === 'passed' ? 'Validation passed for this revision.' : 'No source syntax errors. Validate to check OSE and SDL semantics.' }}</p><DiagnosticsView :diagnostics="errors" @navigate="navigate" /></template><template v-else-if="bottom === 'Changes'"><article v-for="change in changes" :key="change.file"><strong>{{ change.file }}</strong><pre>{{ change.diff }}</pre></article><p v-if="!changes.length" class="empty-state">No changes to maintained source files.</p></template><template v-else><button v-for="(usage, index) in usages" :key="index" class="diagnostic-row" @click="store.select(usage.file, []); view = 'Sources'"><code>{{ usage.file }}:{{ usage.line }}</code><span>{{ usage.text }}</span></button><small>Source occurrences; external consumers are not assessed.</small></template></div>
+        <section class="diagnostics-panel" :class="{ collapsed: !diagnosticsOpen }" :style="diagnosticsOpen ? { height: diagnosticsHeight + 'px' } : {}"><nav><button v-for="tab in timeline ? ['Diagnostics', 'Changes', 'Usages', 'Timeline'] : ['Diagnostics', 'Changes', 'Usages']" :key="tab" :class="{ active: bottom === tab }" @click="tab === 'Changes' ? showChanges() : tab === 'Usages' ? showUsages() : (bottom = tab, diagnosticsOpen = true)">{{ tab }}<span v-if="tab === 'Diagnostics'">{{ errors.length }}</span></button><button class="diagnostics-toggle" :aria-expanded="diagnosticsOpen" aria-controls="diagnostics-content" @click="diagnosticsOpen = !diagnosticsOpen">{{ diagnosticsOpen ? 'Collapse' : 'Expand' }}</button><div v-if="store.job && ['queued', 'running'].includes(store.job.status)" class="job-progress">{{ store.job.progress || 'Validating…' }}<Button label="Cancel" variant="text" size="small" @click="store.cancel" /></div></nav>
+          <div v-show="diagnosticsOpen" id="diagnostics-content" class="diagnostics-content">
+          <SimulationTimeline v-if="timeline" v-show="bottom === 'Timeline'" :key="timeline.id" :run="timeline" @locate="locateComponent" />
+          <template v-if="bottom === 'Diagnostics'"><p v-if="!errors.length" class="empty-state">{{ validationState === 'passed' ? 'Validation passed for this revision.' : 'No source syntax errors. Validate to check OSE and SDL semantics.' }}</p><DiagnosticsView :diagnostics="errors" @navigate="navigate" /></template><template v-else-if="bottom === 'Changes'"><article v-for="change in changes" :key="change.file"><strong>{{ change.file }}</strong><pre>{{ change.diff }}</pre></article><p v-if="!changes.length" class="empty-state">No changes to maintained source files.</p></template><template v-else-if="bottom === 'Usages'"><button v-for="(usage, index) in usages" :key="index" class="diagnostic-row" @click="store.select(usage.file, []); view = 'Sources'"><code>{{ usage.file }}:{{ usage.line }}</code><span>{{ usage.text }}</span></button><small>Source occurrences; external consumers are not assessed.</small></template></div>
         </section>
       </section>
       <div v-if="inspectorOpen" class="panel-resizer" role="separator" tabindex="0" aria-label="Resize inspector" aria-orientation="vertical" :aria-valuenow="widths.inspector" :aria-valuemin="260" :aria-valuemax="560" @pointerdown="resize($event, 'inspector')" @keydown="resizeKey($event, 'inspector')" />
@@ -183,7 +203,7 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', navigationShortcut
   </div>
   <NavigationPalette v-if="store.project" v-model:visible="paletteOpen" @navigate="navigate" />
   <Dialog v-model:visible="simulationOpen" modal header="Simulation" :style="{ width: 'min(760px, 94vw)' }">
-    <SimulationPanel v-if="simulationOpen" :deployment="deployment" />
+    <SimulationPanel v-if="simulationOpen" :deployment="deployment" @timeline="openTimeline" />
   </Dialog>
   <Dialog :visible="!!store.pending" modal header="Review changes" :style="{ width: 'min(900px, 94vw)' }" @update:visible="visible => { if (!visible) store.pending = null }"><template v-if="store.pending"><p>Apply this operation as one reversible change.</p><article v-for="change in store.pending.changes" :key="change.file" class="diff-file"><h3>{{ change.file }}</h3><pre>{{ change.diff }}</pre><p v-if="change.identity_changes.length" class="error">Field identity changes: {{ change.identity_changes }}</p></article><p v-if="!store.pending.changes.length">Editor layout or workspace metadata changes.</p><details v-if="store.pending.handlers_to_review.length"><summary>Handlers to review</summary><code v-for="handler in store.pending.handlers_to_review" :key="handler" class="handler-path">{{ handler }}</code></details><small>{{ store.pending.external_consumers }}</small></template><template #footer><Button label="Cancel" severity="secondary" @click="store.pending = null" /><Button label="Apply changes" :loading="store.busy" @click="apply" /></template></Dialog>
 </template>

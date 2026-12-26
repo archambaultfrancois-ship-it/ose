@@ -91,6 +91,28 @@ Each run gets its own directory under `.ose-editor/simulations/` with its plan,
 logs and trace. **Download trace** exports the JSONL file after the run. The
 editor accepts draft changes during a run and resumes saves when it finishes.
 
+### Explore virtual time
+
+Choose **Simulate → Open timeline** once a trace is available. The **Timeline**
+tab opens below the graph. The slider moves between recorded instants, spaced
+by event order. Labels show exact virtual times. Click a component track, then
+step through waves at one instant with **Next wave**. Components in the same
+wave can execute concurrently. A wave takes zero virtual time.
+
+Select a message activation and choose **Go to publication**. The message path
+lists subscription decisions and observed reads for that publication, including
+later Pull reads. **Next observed read** jumps to a reader and displays the
+virtual age of the message. An admission can succeed even when no read follows.
+Set **A** and move the cursor to **B** to measure elapsed time and count activations
+and publications at all instants in the inclusive interval.
+
+**Show in graph** locates the component in the saved model, including nested
+instances. Graph navigation requires a matching revision and clean sources.
+The timeline follows engine message identities and uses the logical trace only.
+Payload inspection requires a separate capture. The viewer accepts up to 16 MiB
+and 100,000 lines. Larger traces remain available via **Download trace**.
+See the [timeline design and evaluation plan](docs/frise-temporelle.md).
+
 The existing compiled frontend is included. To rebuild it, use Node.js 22.12+
 or 24 and `make frontend-editor`.
 

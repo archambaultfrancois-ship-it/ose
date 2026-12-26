@@ -39,6 +39,8 @@ it('runs the saved local deployment with the chosen duration and can stop it', a
     await flushPromises()
     expect(api).toHaveBeenLastCalledWith('simulation/run-id', undefined, 'DELETE')
     expect(wrapper.get('button[aria-label="Download trace"]').exists()).toBe(true)
+    await wrapper.get('button[aria-label="Open timeline"]').trigger('click')
+    expect(wrapper.emitted('timeline')?.[0][0]).toMatchObject({ id: 'run-id', state: 'stopped' })
   } finally { wrapper.unmount() }
 })
 
