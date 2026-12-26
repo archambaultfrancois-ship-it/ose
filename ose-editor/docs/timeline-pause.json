@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "duration_ns": "2200000000",
+  "pause": {
+    "component": "producer",
+    "from_ns": "500000000",
+    "until_ns": "1000000000"
+  },
+  "checks": [
+    {
+      "kind": "count",
+      "topic": "producer.out",
+      "from_ns": "500000000",
+      "until_ns": "1000000000",
+      "limit": "0"
+    },
+    {
+      "kind": "read",
+      "topic": "producer.out",
+      "reader": "receiver",
+      "from_ns": "0",
+      "until_ns": "2200000000",
+      "limit": "0"
+    }
+  ]
+}

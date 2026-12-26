@@ -1,17 +1,14 @@
 # SDL, OSE, Web Console and Model Editor glossary
 
 This glossary defines the terminology used across the projects in this
-repository. **SDL** describes and encodes data; **OSE** executes component graphs;
-the **OSE Web Console** observes and configures running applications; the
-**OSE Model Editor** edits application models, deployments and schema sources.
-Definitions describe this implementation. Links in each section lead to the
-detailed guides.
+repository. **SDL** describes and encodes data. **OSE** executes component graphs.
+The **OSE Web Console** observes and configures running applications. The
+**OSE Model Editor** lets you edit models, simulate saved projects, inspect
+messages and turn observations into regression tests. Each section links to the
+corresponding guides.
 
-Updated through commit `b25accb` (15 November 2026), including application model
-v2, interactive simulation, Thermal Workshop and direct local browser access.
-Subsystem composition and autonomous CLI harness terminology was added on
-21 November 2026; graphical subsystem authoring and hierarchical console views
-remain separate follow-up work.
+Updated on 26 December 2026. For a hands-on introduction,
+see the [five timeline exercises in French](ose-editor/docs/parcours-frise.md).
 
 ## Projects and interfaces
 
@@ -21,7 +18,7 @@ remain separate follow-up work.
 | **SDL2** | The runtime catalogue and binary message format implemented by SDL. Source `.sdl` files and runtime SDL2 catalogues have different syntax. |
 | **OSE — Orchestration, Simulation, Exécution** | The framework that validates, builds and executes graphs of components using SDL message contracts. The Python package and CLI are named `ose`. |
 | **OSE Web Console / WS** | The separate `ose ws` application: a Python web server and bundled browser interface for components, logs, measurements, recordings and parameters. It connects to a running real-time application or simulation server; its Simulation page controls the latter. |
-| **OSE Model Editor** | The separate `ose editor` application: a local Python service and bundled browser interface for reading and editing OSE JSON models, deployments and SDL schema sources. It works without a running application; saved changes enter execution through a subsequent application build and run. |
+| **OSE Model Editor** | Local application launched with `ose editor`. Edit the graph, model, deployments and SDL sources, validate drafts, then build and simulate a saved revision. The Timeline tab opens the recorded execution alongside the graph. |
 | **CLI — Command-line interface** | A terminal interface such as `ose`, `ose ws`, `ose editor` or `sdl-recording`. The interactive `ose record` console has its own commands. |
 | **SDK — Software development kit** | The language APIs and protocol helpers used to implement components or external clients. Generated SDL bindings supply the application message types. |
 | **API — Application programming interface** | A defined interface to functionality, such as an SDL codec function, an OSE client method or a Web Console HTTP endpoint. |
@@ -29,7 +26,7 @@ remain separate follow-up work.
 | **Frontend / backend** | The browser interface and the server-side application, respectively. The console's Vue/TypeScript frontend calls its Python backend, which connects to OSE services. The model editor's frontend calls a separate Python backend managing application sources and validation. |
 | **Runtime** | Code active during execution. Depending on context, this means an SDL language runtime providing codecs or the OSE execution services managing components and delivery. |
 | **Application environment** | Shell configuration selecting an application's source root, build and command defaults. `ose app` exposes its build/run/record/parameter workflows; `ose ws` and `ose editor` use the same context for application discovery. |
-| **Thermal Workshop** | The synthetic console workload in `thermal-workshop/`: 20 Python components, feedback through Pull inputs, variable nested SDL messages, editable parameters and scalar measurements. Its load profiles describe offered work, not measured throughput or a physical plant model. |
+| **Thermal Workshop** | Application with four thermal cells, 16 Python components and four C analyzers. Its feedback loops, shared settings and variable-size messages exercise supervision, recording and replay. |
 
 References: [repository overview](README.md), [SDL](sdl/README.md),
 [OSE](ose/README.md), [Web Console](ose-ws/README.md),
@@ -164,7 +161,7 @@ References: [architecture](ose/docs/architecture.md),
 | **Stimulus injector** | The generic harness facility encoding scenario JSON values into SDL messages and publishing them at scheduled virtual times to public inputs. It does not invent reactive business behavior. |
 | **Output collector** | A generic CH/2 component subscribed to a public output. It records actual callback receptions, their virtual times and decoded values within explicit budgets. This does not prove another subscriber processed the message. |
 | **Behavioral test double** | A replacement neighbor implemented with ordinary OSE components whose logic responds to input messages. A fixed scenario injector supplies predefined stimuli instead. |
-| **Temporal assertion** | A test expectation over collected messages in an absolute virtual-time window, including presence, absence, counts, value matching and ordered sequences. The initial syntax uses half-open windows and does not correlate relative deadlines automatically. |
+| **Temporal assertion** | A subsystem harness check on collected public outputs in a half-open virtual-time window. It can check counts, absence, partial values or a sequence with numeric tolerance. Correlated assertions match each trigger to the earliest unused response with matching keys by an inclusive deadline. |
 
 References: [development and integration guide](docs/developpement-sous-systemes.md),
 [subsystem reference](ose/docs/subsystems.md),
@@ -203,6 +200,27 @@ References: [editor workflow](ose-editor/README.md#editing-workflow),
 [implementation and qualification](ose-editor/docs/validation.md),
 [application commands](docs/application-environment.md).
 
+## Simulation timeline and regression tests
+
+| Term | Meaning |
+| --- | --- |
+| **Timeline / component track** | After a saved application runs in virtual time, the editor displays its logical trace below the graph. Each component has a track. **Next wave** reveals successive activations that can share a timestamp. |
+| **Message path** | The timeline follows a publication through each subscription using its engine identity. Admission means a subscription accepted or refused the message. **Next observed read** shows when a component actually read it, if recorded. |
+| **Age at read** | Virtual time between publication and an observed read. A message published at 10 ms and read at 20 ms has an age of 10 ms. Reads in a later wave at the same instant have zero virtual age. |
+| **Reference run / first divergence** | **Set as reference** selects a run for comparison. **Go to first difference** locates the first differing logical event in trace order, even when only a payload hash changed. |
+| **Recorded values** | **Record topics** saves selected messages in PCAPNG. **Inspect recorded values** decodes a unique matching record. **Align values on** compares previews relative to the first publication of a shared topic. Trace comparison keeps the original virtual times. |
+| **Timeline case / variant** | A repeatable simulation with a specified duration, an optional component suspension and checks. **Run from start** runs the saved deployment from time zero. Export the case as JSON to run it in CI. |
+| **A/B markers / check window** | A marks the start and B follows the cursor. The ruler includes both endpoints. A test on `[500 ms, 1 s)` counts a publication at 500 ms and excludes one at 1 s. Each check retains its own window. |
+| **Exact publication count** | The expected number of publications on one topic in a window. Set the count to zero to test that a suspended producer stays silent. |
+| **Maximum silence** | The longest gap between publications, including the gaps at both window boundaries. At least one publication is required. A gap equal to the limit passes. |
+| **Read every message within** | For every publication in the window, the named component must read that same message by its inclusive deadline. A read may occur after the window. The check fails if there are no publications. |
+
+References: [timeline walkthrough](ose-editor/docs/parcours-frise.md),
+[simulation and comparison](ose-editor/README.md#explore-virtual-time),
+[case format](ose-editor/docs/api.md#timeline-cases),
+[example case](ose-editor/docs/timeline-pause.json),
+[CLI runner and JUnit reports](ose-editor/README.md#run-the-same-case-in-ci).
+
 ## Delivery and bounded state
 
 | Term | Meaning |
@@ -240,7 +258,7 @@ References: [delivery policies](ose/docs/delivery.md),
 | **Temporal breakpoint / persistent breakpoint** | An absolute simulated time at which progression pauses before input injection and callbacks. A normal breakpoint fires once; a persistent one re-arms after reset for the same server process. |
 | **Simulation reset / execution epoch** | Reset recreates components, initial parameters and virtual time with a new epoch. Old-epoch commands are refused; ordinary breakpoints and session logs clear. Reset is neither checkpoint restore nor reverse execution. |
 | **Simulation workers** | The maximum concurrent callback calculations, independent of component process count. A paused server can change this limit while preserving time, state and epoch; the setting survives reset in that process. |
-| **Scenario** | In OSE simulation, scheduled external inputs. An application can also use this word for a business profile, such as Vibration Watch's increasing-vibration signal generator. |
+| **Scenario** | In OSE simulation, scheduled external inputs. In the editor, a timeline case defines a run variant and its checks. An application can also use this word for a business profile, such as Vibration Watch's increasing-vibration signal generator. |
 | **Wave / publication barrier** | In simulation, a deterministically selected set of eligible component callbacks and the boundary after which their staged publications become visible in stable component/emission order. Connected components can share a wave but cannot see each other's staged outputs within it. |
 | **Logical trace** | A simulation record of logical events and hashes used to compare executions. It is separate from a message-payload recording. |
 | **Wall-clock / monotonic time** | Wall-clock time expresses calendar timestamps and can be adjusted; monotonic time measures elapsed intervals without clock-setting jumps. OSE uses monotonic timing for scheduling and retry deadlines. |

@@ -1,5 +1,7 @@
 # Frise temporelle de simulation dans ose-editor
 
+**Pour essayer la frise dans l’éditeur**, suis le [parcours guidé en cinq ateliers](parcours-frise.md). Il comprend une variante qui passe et un contre-exemple à diagnostiquer.
+
 ## Avis de pertinence
 
 La première version devrait répondre à trois questions sur une simulation terminée. **Qu’est-ce qui a réveillé ce composant ? Qu’est devenu ce message ? Que s’est-il passé entre ces deux instants ?** Ces questions s’appliquent à un calcul périodique, à un échange requête-réponse et à une boucle de régulation. Leur réponse repose sur le modèle exécuté et sur les événements du moteur. Elle reste possible quand aucun champ métier n’a été enregistré.

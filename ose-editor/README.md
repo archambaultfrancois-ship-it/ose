@@ -11,6 +11,11 @@ before building anything. **Simulate** builds and runs the saved application
 locally. For monitoring a deployed application or changing its live parameters,
 open the [OSE Web Console](../ose-ws/README.md).
 
+**Guided lab in French · [Découvrir la frise en cinq ateliers](docs/parcours-frise.md)**
+— predict when a message is read, diagnose a changed value and turn a simulated
+interruption into a [runnable regression test](docs/timeline-pause.json).
+
+<a id="timeline-starter"></a>
 ## Try it with a timer and a receiver
 
 The built-in example publishes a numbered `Tick` every 500 ms. It shows how
