@@ -4,7 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { flushPromises, mount } from '@vue/test-utils'
 import SimulationTimeline from '../src/components/SimulationTimeline.vue'
 import { useProject } from '../src/store'
-import { duration, indexTrace } from '../src/timeline'
+import { admissions, duration, firstDifference, indexTrace, publicationAnchors, samePublication } from '../src/timeline'
 
 const events = [
   { event: 'start' },
@@ -68,5 +68,66 @@ it('steps through a timestamp, follows a message, measures its age and guards gr
     await flushPromises()
     expect(wrapper.text()).toContain('Graph navigation is unavailable')
     expect(wrapper.text()).not.toContain('Show monitor in graph')
+  } finally { wrapper.unmount(); vi.unstubAllGlobals() }
+})
+
+it('locates the first logical change including fingerprints and unequal lengths', () => {
+  const data = indexTrace(trace)
+  expect(firstDifference(data, indexTrace(trace))).toBeUndefined()
+  const changed = indexTrace(trace.replace('"app_id":0', '"app_id":0,"sha256":"changed"'))
+  expect(firstDifference(data, changed)?.after?.line).toBe(4)
+  expect(firstDifference(data, indexTrace(trace.replace('["producer"]', '["other"]')))?.after?.kind).toBe('tick')
+  const shorter = indexTrace(trace.split('\n').slice(0, -1).join('\n'))
+  expect(firstDifference(data, shorter)?.after).toBeUndefined()
+  expect(firstDifference(data, shorter)?.before?.kind).toBe('stop')
+  const replaced = indexTrace(trace.replace('"accepted"', '"full"'))
+  expect(admissions(replaced).get('ticks · full')).toBe(1)
+  expect(admissions(data).get('ticks · accepted')).toBe(1)
+})
+
+it('compares only a unique publication on the same topic and virtual timestamp', () => {
+  const data = indexTrace(trace)
+  const publication = data.events.find(event => event.kind === 'publication')!
+  expect(samePublication(data, publication)).toBe(publication)
+  const shifted = indexTrace(trace.replaceAll('"time_ns":1000000', '"time_ns":1500000'))
+  const anchor = publicationAnchors(data, shifted).get('producer.out')!
+  expect(anchor.delta).toBe(500000n)
+  expect(samePublication(data, anchor.event, anchor.delta)).toBe(publication)
+  expect(samePublication(data, { ...publication, time: 7n })).toBeUndefined()
+  const rows = trace.split('\n')
+  rows.splice(4, 0, rows[3].replace('producer:1:1', 'producer:1:2'))
+  expect(samePublication(indexTrace(rows.join('\n')), publication)).toBeUndefined()
+})
+
+it('opens a reference, jumps to divergence and compares captured fields on demand', async () => {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const store = useProject()
+  store.project = { model: 'model.json', saved_revision: 'r1', workspace: {}, documents: {} }
+  const run = { id: 'current', deployment: 'local', revision: 'r1', state: 'finished', capture: true }
+  const reference = { ...run, id: 'previous', revision: 'r0' }
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    const old = url.includes('/previous/')
+    if (url.endsWith('/trace')) return new Response(old ? trace.replace('"app_id":0', '"app_id":1') : trace)
+    return Response.json({ status: 'matched', message: { type: 'Reading', fields: { header: { type: 'Header', fields: { id: 8 } }, samples: [old ? 40 : 42] } } })
+  }))
+  const wrapper = mount(SimulationTimeline, { props: { run, reference }, global: { plugins: [pinia] } })
+  async function press(label: string) {
+    await wrapper.findAll('button').find(button => button.text().includes(label))!.trigger('click')
+    await flushPromises()
+  }
+  try {
+    await flushPromises()
+    expect(wrapper.text()).toContain('Different saved revisions')
+    expect(fetch).toHaveBeenCalledTimes(2)
+    await press('Go to first difference')
+    await press('Inspect recorded values')
+    expect(fetch).toHaveBeenCalledTimes(4)
+    expect(wrapper.get('tr.changed').text()).toContain('samples[0]')
+    await press('header.id')
+    expect(wrapper.get('.values button[aria-pressed=true]').text()).toBe('header.id')
+    await wrapper.setProps({ reference: undefined })
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('First divergence')
   } finally { wrapper.unmount(); vi.unstubAllGlobals() }
 })

@@ -113,6 +113,37 @@ Payload inspection requires a separate capture. The viewer accepts up to 16 MiB
 and 100,000 lines. Larger traces remain available via **Download trace**.
 See the [timeline design and evaluation plan](docs/frise-temporelle.md).
 
+### Compare two simulations and inspect values
+
+1. In **Simulate**, optionally enter comma-separated output names or topic globs
+   in **Record topics**. Try `producer.out` in the starter application or
+   `cell_*.analyzer:analysis` in Thermal Workshop. A blank selection records
+   the logical trace alone. The recording service writes matching messages under
+   `.ose-editor/simulations/<run-id>/capture.pcapng`. The capture can contain
+   application data and remains on disk alongside the plan and trace.
+2. Open the first timeline and choose **Set as reference**. Save a change,
+   run again and open the new timeline. The reference stays selected in this
+   browser session until you clear it, replace it or reload the page.
+3. **Go to first difference** selects the first differing logical trace event
+   in simulation order. Expand the comparison to see both records, including
+   payload hashes. The editor flags different revisions, deployments, durations
+   and incomplete runs. Admission counts compare observed decisions per
+   subscription and result. An accepted delivery alone cannot establish
+   queue depth, a later read or which older item was evicted.
+4. Select a publication or one of its observed reads. **Inspect recorded values**
+   decodes the captured message on demand. Click a field name to keep it at the
+   top as you navigate. With a recorded reference the two previews appear side
+   by side. **Align values on** sets the first publication of a common topic
+   as the time origin for both previews. The reference cursor shows the
+   corresponding absolute time. The logical comparison always uses the
+   original simulation timestamps.
+
+The inspector needs a unique record at the selected topic and virtual nanosecond
+with consistent application ID metadata. It reports ambiguous, missing and
+inconsistent records explicitly. A shared application ID alone cannot establish
+a match. The preview uses the SDL inspector's array and string limits. Use
+**Download PCAPNG** for the complete recording.
+
 The existing compiled frontend is included. To rebuild it, use Node.js 22.12+
 or 24 and `make frontend-editor`.
 

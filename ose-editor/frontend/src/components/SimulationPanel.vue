@@ -6,7 +6,7 @@ import { useProject } from '../store'
 type Simulation = {
   id: string; revision: string; deployment: string; duration: number
   state: 'building' | 'running' | 'stopping' | 'finished' | 'stopped' | 'failed'
-  error?: string; log: string; trace: boolean
+  error?: string; log: string; trace: boolean; capture?: boolean; topics?: string[]
   result?: { time_ns: string; ticks: number; publications: number; stop_reason: string }
 }
 
@@ -28,6 +28,7 @@ watch([deployments, () => props.deployment], ([options, requested]) => {
 const canRun = computed(() => !loading.value && !busy.value && !store.busy && !store.pending && !active.value &&
   !unsaved.value && !!deployment.value && Number.isFinite(duration.value) && Number(duration.value) > 0)
 
+const topics = ref('')
 let timer: ReturnType<typeof setTimeout> | undefined
 let generation = 0
 async function update(request: () => Promise<Simulation | null>) {
@@ -35,7 +36,10 @@ async function update(request: () => Promise<Simulation | null>) {
   clearTimeout(timer)
   try {
     const snapshot = await request()
-    if (generation === current) run.value = snapshot
+    if (generation === current) {
+      if (!run.value && snapshot?.topics) topics.value = snapshot.topics.join(', ')
+      run.value = snapshot
+    }
   } catch (failure) {
     if (generation === current) error.value = (failure as Error).message
   } finally {
@@ -57,6 +61,7 @@ async function start() {
   if (!canRun.value) return
   await command(() => store.api('simulation', {
     revision: store.project.revision, deployment: deployment.value, duration: duration.value,
+    ...(topics.value.trim() ? { topics: topics.value.split(',').map(topic => topic.trim()) } : {}),
   }))
   if (error.value) refresh()
 }
@@ -66,17 +71,17 @@ function stop() {
     void command(() => store.api('simulation/' + id, undefined, 'DELETE'))
   }
 }
-async function download() {
+async function download(file: 'trace' | 'capture') {
   if (!run.value?.trace) return
   const id = run.value.id
   try {
-    const response = await fetch('/api/v1/simulation/' + id + '/trace', {
+    const response = await fetch('/api/v1/simulation/' + id + '/' + file, {
       headers: { Authorization: 'Bearer ' + store.token },
     })
-    if (!response.ok) throw new Error('Trace download failed')
+    if (!response.ok) throw new Error('Simulation download failed')
     const url = URL.createObjectURL(await response.blob())
     const link = document.createElement('a')
-    link.href = url; link.download = 'simulation-' + id + '.jsonl'
+    link.href = url; link.download = 'simulation-' + id + (file === 'trace' ? '.jsonl' : '.pcapng')
     link.click()
     setTimeout(() => URL.revokeObjectURL(url), 1000)
   } catch (failure) {
@@ -99,9 +104,14 @@ async function download() {
       <label>Duration (simulated seconds)
         <input v-model.number="duration" type="number" step="any" min="0" aria-label="Simulation duration" :disabled="active || busy" required />
       </label>
+      <label>Record topics (optional)
+        <input v-model="topics" type="text" aria-label="Record topics" placeholder="producer.out, sensor_*.frame"
+               :disabled="active || busy" />
+      </label>
       <Button type="submit" :label="run ? 'Run again' : 'Start simulation'" :disabled="!canRun" />
       <Button v-if="active" type="button" label="Stop" severity="secondary" :disabled="busy || run?.state === 'stopping'" @click="stop" />
     </form>
+    <small>Comma-separated topic patterns. Matching payloads are saved locally in a PCAPNG for this run.</small>
     <p>Saved revision <code>{{ store.project.saved_revision }}</code></p>
     <p v-if="error" role="alert" class="error">{{ error }}</p>
     <template v-if="run">
@@ -112,7 +122,8 @@ async function download() {
       <p v-if="run.result">{{ Number(run.result.time_ns) / 1e9 }} simulated seconds · {{ run.result.ticks }} ticks · {{ run.result.publications }} publications · {{ run.result.stop_reason }}</p>
       <pre class="simulation-log" tabindex="0" aria-label="Simulation log">{{ run.log || 'Waiting for process output…' }}</pre>
       <Button v-if="run.trace" type="button" label="Open timeline" @click="emit('timeline', run)" />
-      <Button v-if="run.trace" type="button" label="Download trace" severity="secondary" @click="download" />
+      <Button v-if="run.capture" type="button" label="Download PCAPNG" severity="secondary" @click="download('capture')" />
+      <Button v-if="run.trace" type="button" label="Download trace" severity="secondary" @click="download('trace')" />
     </template>
   </section>
 </template>

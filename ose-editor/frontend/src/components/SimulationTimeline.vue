@@ -1,12 +1,28 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useProject } from '../store'
-import { duration, loadTimeline, type Entry } from '../timeline'
+import { admissions, duration, firstDifference, loadTimeline, publicationAnchors, type Entry, type Timeline, type TimelineRun } from '../timeline'
+import TimelineValues from './TimelineValues.vue'
 
-const props = defineProps<{ run: { id: string; revision: string; deployment: string; state: string } }>()
+const props = defineProps<{ run: TimelineRun }>()
+const reference = defineModel<TimelineRun>('reference')
+const previous = shallowRef<Timeline>()
+const comparisonError = ref('')
+const baseline = computed(() => reference.value?.id !== props.run.id ? reference.value : undefined)
+const difference = computed(() => previous.value && data.value && firstDifference(previous.value, data.value))
 const emit = defineEmits<{ locate: [component: string] }>()
 const store = useProject()
 const data = shallowRef<Awaited<ReturnType<typeof loadTimeline>>>()
+const anchorTopic = ref('')
+const anchors = computed(() => previous.value && data.value && publicationAnchors(previous.value, data.value))
+const anchor = computed(() => anchors.value?.get(anchorTopic.value))
+watch(anchor, value => { if (value) select(value.event) })
+const deliveryChanges = computed(() => {
+  if (!previous.value || !data.value) return []
+  const a = admissions(previous.value), b = admissions(data.value)
+  return [...new Set([...a.keys(), ...b.keys()])].filter(key => a.get(key) !== b.get(key))
+    .map(key => ({ key, before: a.get(key) ?? 0, after: b.get(key) ?? 0 }))
+})
 const error = ref('')
 const request = new AbortController()
 onBeforeUnmount(() => request.abort())
@@ -15,6 +31,21 @@ loadTimeline(props.run.id, store.token, request.signal).then(result => {
   const first = result.instants.find(item => item.tracks.size)
   select(first?.entries.find(event => event.kind === 'tick') ?? first?.entries[0] ?? result.instants[0].entries[0])
 }).catch(reason => { if (!request.signal.aborted) error.value = reason.message })
+
+watch(baseline, async (run, _, cleanup) => {
+  anchorTopic.value = ''
+  previous.value = undefined
+  comparisonError.value = ''
+  if (!run) return
+  const controller = new AbortController()
+  cleanup(() => controller.abort())
+  try {
+    const trace = await loadTimeline(run.id, store.token, controller.signal)
+    if (!controller.signal.aborted) previous.value = trace
+  } catch (reason) {
+    if (!controller.signal.aborted) comparisonError.value = (reason as Error).message
+  }
+}, { immediate: true })
 
 const selected = shallowRef<Entry>()
 const marker = shallowRef<Entry>()
@@ -99,7 +130,43 @@ watch(picked, name => {
         <button @click="marker = marker ? undefined : selected">{{ marker ? 'Clear A' : 'Set A' }}</button>
         <span v-if="marker && interval">A {{ duration(marker.time) }} → B {{ duration(selected.time) }} · Δ {{ interval.delta }} · {{ interval.ticks }} activations · {{ interval.publications }} publications (inclusive)</span>
         <small>{{ run.deployment }} · {{ run.revision }} · {{ run.state }}</small>
+        <button v-if="reference?.id !== run.id" @click="reference = run">Set as reference</button>
+        <button v-if="reference" @click="reference = undefined">Clear reference</button>
       </header>
+      <div v-if="reference" class="comparison">
+        <strong>Reference · {{ reference.deployment }} · {{ reference.revision }} · {{ reference.id.slice(0, 8) }}</strong>
+        <span v-if="!baseline"> · Open another run to compare.</span>
+        <template v-else>
+          <span v-if="baseline.revision !== run.revision"> · Different saved revisions</span>
+          <span v-if="baseline.deployment !== run.deployment"> · Different deployments</span>
+          <span v-if="baseline.duration !== run.duration"> · Different durations</span>
+          <span v-if="comparisonError" role="alert">{{ comparisonError }}</span>
+          <span v-else-if="!previous"> · Reading reference…</span>
+          <template v-else>
+            <p v-if="!previous.stopped || baseline.state !== 'finished' || !data.stopped || run.state !== 'finished'">Partial comparison · incomplete simulation.</p>
+            <label>Align values on
+              <select v-model="anchorTopic" aria-label="Align values on">
+                <option value="">Simulation start</option>
+                <option v-for="topic in anchors?.keys()" :key="topic" :value="topic">First {{ topic }}</option>
+              </select>
+            </label>
+            <span v-if="anchor">Current − reference · {{ duration(anchor.delta) }}</span>
+            <small>Reference cursor · {{ duration(selected.time - (anchor?.delta ?? 0n)) }} · first divergence uses absolute times.</small>
+            <details v-if="deliveryChanges.length">
+              <summary>Admission counts changed · {{ deliveryChanges.length }} outcomes</summary>
+              <p v-for="change in deliveryChanges" :key="change.key">{{ change.key }} · {{ change.before }} → {{ change.after }}</p>
+            </details>
+            <details v-if="difference">
+              <summary>First divergence · reference {{ difference.before ? duration(difference.before.time) + ' · ' + difference.before.label : 'end' }}
+              → current {{ difference.after ? duration(difference.after.time) + ' · ' + difference.after.label : 'end' }}</summary>
+              <pre>Reference: {{ difference.before?.signature ?? 'End of trace' }}
+Current: {{ difference.after?.signature ?? 'End of trace' }}</pre>
+            </details>
+            <span v-else> · All observed events match.</span>
+            <button v-if="difference" @click="select(difference.after ?? data.events.at(-1))">Go to first difference</button>
+          </template>
+        </template>
+      </div>
       <p v-if="!data.stopped || run.state !== 'finished'" class="error">Incomplete run · only recorded events are shown.</p>
       <p v-if="!data.components.length">No component activity was recorded during this interval.</p>
       <p v-if="!currentModel">The model has changed. Graph navigation is unavailable for this revision.</p>
@@ -141,6 +208,7 @@ watch(picked, name => {
           <p v-if="selected.detail">{{ selected.detail }}</p>
           <button v-if="selected.component && currentModel && !['scenario', 'external'].includes(selected.component)"
                   @click="emit('locate', selected.component)">Show {{ selected.component }} in graph</button>
+          <TimelineValues :run="run" :origin="origin || undefined" :baseline="baseline" :previous="previous" :offset="anchor?.delta" />
           <template v-if="selected.message">
             <p>Message <code>{{ selected.message }}</code></p>
             <button v-if="origin && origin !== selected" @click="select(origin)">Go to publication</button>
@@ -161,6 +229,12 @@ watch(picked, name => {
 </template>
 
 <style scoped>
+.comparison { background:#f4f7fc; border-left:3px solid #345bd0; margin-bottom:8px; padding:5px 8px }
+.comparison label { display:inline-flex; flex-direction:row; align-items:center; gap:4px; margin:0 6px }
+.comparison select { max-width:200px; font-size:12px }
+.comparison summary { cursor:pointer }
+.comparison pre { max-height:120px; overflow:auto }
+
 .timeline { font-size:12px; line-height:1.55; overflow-wrap:anywhere }
 header { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-bottom:8px }
 header small { margin-left:auto }

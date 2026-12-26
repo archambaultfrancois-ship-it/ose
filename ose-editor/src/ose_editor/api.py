@@ -143,7 +143,7 @@ def create_app(project, sdl_root, token=None):
 
     @app.post('/api/v1/simulation', status_code=202)
     def start_simulation(body: dict):
-        return simulation.start(body['revision'], body.get('deployment'), body.get('duration'))
+        return simulation.start(body['revision'], body.get('deployment'), body.get('duration'), body.get('topics'))
 
     @app.delete('/api/v1/simulation/{identifier}')
     def stop_simulation(identifier: str):
@@ -153,6 +153,15 @@ def create_app(project, sdl_root, token=None):
     def download_trace(identifier: str):
         return FileResponse(simulation.trace_path(identifier), media_type='application/x-ndjson',
                             filename=f'simulation-{identifier}.jsonl')
+
+    @app.get('/api/v1/simulation/{identifier}/capture')
+    def download_capture(identifier: str):
+        return FileResponse(simulation.artifact(identifier, 'capture.pcapng'), media_type='application/octet-stream',
+                            filename=f'simulation-{identifier}.pcapng')
+
+    @app.get('/api/v1/simulation/{identifier}/publication/{line}')
+    def inspect_publication(identifier: str, line: int):
+        return simulation.inspect_publication(identifier, line)
 
     @app.post('/api/v1/recovery')
     def recover(body: dict):

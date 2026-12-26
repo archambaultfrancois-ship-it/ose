@@ -172,3 +172,17 @@ location when these fields are absent, or reuse coordinates after the source has
 changed. Validation maps reported temporary snapshot filenames back to registered
 project document IDs. Suggested editor corrections are prepared through the
 existing command-preview API and require explicit application.
+
+### Optional simulation captures
+
+`POST /api/v1/simulation` accepts an optional `topics` list (up to 32 topic
+patterns, each at most 256 characters). Omit it or use an empty list for
+trace-only runs. The snapshot reports `topics` and the boolean `capture`.
+
+- `GET /api/v1/simulation/{identifier}/capture` downloads the run's PCAPNG.
+- `GET /api/v1/simulation/{identifier}/publication/{line}` uses a one-based
+  trace line to find the publication topic, virtual nanosecond and optional
+  application ID. Returns `status` equal to `matched` with a decoded SDL
+  `message`, or `unrecorded`, `unmatched` or `ambiguous` with no message.
+  Only timelines within the viewer limits are eligible. Live artifacts return
+  409, absent artifacts 404 and invalid selections 422.

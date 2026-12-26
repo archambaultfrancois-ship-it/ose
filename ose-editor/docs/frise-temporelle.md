@@ -8,6 +8,22 @@ La valeur didactique attendue est élevée dès cette première version. Pour le
 
 La première étape est disponible dans **Simulate → Open timeline**. Les pistes, les vagues, le suivi des publications, la navigation vers le graphe et les repères A/B exploitent la trace JSONL. Les étapes suivantes décrivent les évolutions envisagées. [Mode d’emploi](../README.md#explore-virtual-time)
 
+## État de la deuxième étape
+
+La frise propose la capture ciblée avant exécution, un aperçu des champs SDL
+épinglables et une référence conservée dans la session de l’éditeur. Pour
+comparer deux essais, ouvrir le premier, choisir **Set as reference**, puis
+ouvrir la frise du second. **Go to first difference** positionne le curseur
+au premier écart de trace logique. **Align values on** permet de comparer
+les champs à partir de la première publication sur un topic commun.
+
+Les comptes d’admission portent sur les décisions observées par souscription.
+Une file qui remplace son plus ancien message peut signaler une admission
+réussie sans identifier le message remplacé. La reconstitution complète des
+files reste conditionnée à la présence de ces événements dans le moteur.
+L’éditeur signale les publications simultanées ambiguës et les valeurs manquantes.
+[Exemple et limites](../README.md#compare-two-simulations-and-inspect-values)
+
 ## Expérience commune à toutes les applications
 
 Le graphe conserve la topologie. La frise partage avec lui la sélection du composant, du port ou de la souscription. L’axe horizontal porte le temps virtuel et chaque piste représente un composant ou un sous-système replié. Un curseur commun synchronise frise, graphe et inspecteur. Déplacer ce curseur dans une trace terminée consulte le passé de l’exécution. Suspendre un processus, changer un paramètre ou relancer une variante demande une action distincte.

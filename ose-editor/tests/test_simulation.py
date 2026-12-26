@@ -1,5 +1,6 @@
 """Editor simulation through the same HTTP and CLI entry points used in the UI."""
 from contextlib import ExitStack
+from unittest.mock import patch
 import json
 import os
 from pathlib import Path
@@ -74,6 +75,34 @@ class SimulationTests(unittest.TestCase):
         self.assertNotEqual(rerun.json()['id'], finished['id'])
         self.wait(lambda run: run['state'] in ('finished', 'failed'))
         self.assertEqual(self.client.get(url).content, trace.content)
+
+    def test_inspect_recorded_publication_and_reject_ambiguous_matches(self):
+        self.project.save(self.project.revision)
+        url = '/api/v1/simulation'
+        request = dict(revision=self.project.revision, deployment='deployment.json', duration=1.6)
+        for topics in ('*', ['../file'], ['out, field > 1'], ['']):
+            self.assertEqual(self.client.post(url, json=dict(request, topics=topics)).status_code, 422)
+        response = self.client.post(url, json=dict(request, topics=['producer.out']))
+        self.assertEqual(response.status_code, 202, response.text)
+        run = self.wait(lambda run: run['state'] in ('finished', 'failed'))
+        self.assertEqual(run['state'], 'finished', run)
+        self.assertTrue(run['capture'])
+        base = f"{url}/{run['id']}"
+        self.assertEqual(self.client.get(base + '/capture').content[:4], bytes.fromhex('0a0d0d0a'))
+        trace = self.client.get(base + '/trace').text.splitlines()
+        line = next(i for i, row in enumerate(trace, 1) if json.loads(row)['event'] == 'publication')
+        self.assertEqual(self.client.get(base + '/publication/1').status_code, 422)
+        item = self.client.get(f'{base}/publication/{line}')
+        self.assertEqual(item.status_code, 200, item.text)
+        self.assertEqual(item.json()['status'], 'matched', item.text)
+        self.assertTrue(item.json()['message']['fields'])
+        with patch('ose_editor.simulation.subprocess.run') as inspect:
+            inspect.return_value.returncode = 0
+            inspect.return_value.stdout = b'{}\n{}\n'
+            self.assertEqual(self.client.get(f'{base}/publication/{line}').json(), {'status': 'ambiguous'})
+            inspect.return_value.stdout = b''
+            self.assertEqual(self.client.get(f'{base}/publication/{line}').json(), {'status': 'unrecorded'})
+        self.assertEqual(self.client.get('/api/v1/simulation/invalid/capture').status_code, 404)
 
     def test_stop_reaps_a_blocked_callback_and_releases_save(self):
         source = self.project.prepare(dict(action='source', file='components/producer/handler.py', text=(
