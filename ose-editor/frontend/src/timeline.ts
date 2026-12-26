@@ -1,6 +1,12 @@
 import { parse } from 'lossless-json'
 
+export type WindowBounds = { from_ns: string; until_ns: string }
+export type Check = WindowBounds & { topic: string; kind: 'count' | 'silence' | 'read'; limit: string; reader?: string }
+export type Scenario = { version: number; duration_ns: string; pause: (WindowBounds & { component: string }) | null; checks: Check[] }
 export type TimelineRun = {
+  topics?: string[]
+  case?: Scenario
+  result?: { checks?: { passed: boolean; detail: string; line: number | null }[] }
   id: string; revision: string; deployment: string; state: string; capture?: boolean; duration?: number
 }
 export type Entry = {
@@ -17,6 +23,7 @@ export type Entry = {
   topic?: string
   subscription?: string
   result?: string
+  stopReason?: string
   signature: string
 }
 export type Instant = { time: bigint; entries: Entry[]; tracks: Map<string, Entry[]>; waves: number }
@@ -98,6 +105,7 @@ export function indexTrace(source: string) {
           entry.label += ' · ' + event.path
           break
         case 'stop':
+          entry.stopReason = event.reason
           entry.label += ' · ' + event.reason
           break
       }

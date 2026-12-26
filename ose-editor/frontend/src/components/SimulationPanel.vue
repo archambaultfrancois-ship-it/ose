@@ -7,7 +7,7 @@ type Simulation = {
   id: string; revision: string; deployment: string; duration: number
   state: 'building' | 'running' | 'stopping' | 'finished' | 'stopped' | 'failed'
   error?: string; log: string; trace: boolean; capture?: boolean; topics?: string[]
-  result?: { time_ns: string; ticks: number; publications: number; stop_reason: string }
+  result?: { checks?: { passed: boolean; detail: string; line: number | null }[]; time_ns: string; ticks: number; publications: number; stop_reason: string }
 }
 
 const emit = defineEmits<{ timeline: [run: Simulation] }>()
@@ -120,6 +120,9 @@ async function download(file: 'trace' | 'capture') {
       </p>
       <p v-if="run.error" role="alert" class="error">{{ run.error }}</p>
       <p v-if="run.result">{{ Number(run.result.time_ns) / 1e9 }} simulated seconds · {{ run.result.ticks }} ticks · {{ run.result.publications }} publications · {{ run.result.stop_reason }}</p>
+      <p v-for="(check, index) in run.result?.checks" :key="index" :class="{ error: !check.passed }">
+        {{ check.passed ? 'Pass' : 'Fail' }} · {{ check.detail }}
+      </p>
       <pre class="simulation-log" tabindex="0" aria-label="Simulation log">{{ run.log || 'Waiting for process output…' }}</pre>
       <Button v-if="run.trace" type="button" label="Open timeline" @click="emit('timeline', run)" />
       <Button v-if="run.capture" type="button" label="Download PCAPNG" severity="secondary" @click="download('capture')" />

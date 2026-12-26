@@ -13,6 +13,7 @@ import threading
 from ose.timing import seconds_ns
 
 from .json_source import loads
+from . import timeline_case
 from .project import Conflict
 
 
@@ -28,6 +29,7 @@ class Run:
     deployment: str
     duration: int | float
     topics: tuple[str, ...] = ()
+    case: dict | None = None
     state: str = 'building'
     error: str | None = None
     result: dict | None = None
@@ -52,7 +54,7 @@ class Run:
         return dict(id=self.id, revision=self.revision, deployment=self.deployment,
                     duration=self.duration, state=self.state, error=self.error,
                     result=self.result, log=log,
-                    topics=self.topics, capture=self.state == 'finished' and (self.directory / 'capture.pcapng').is_file(),
+                    case=self.case, topics=self.topics, capture=self.state == 'finished' and (self.directory / 'capture.pcapng').is_file(),
                     trace=self.state not in ACTIVE and self.trace.is_file())
 
 
@@ -115,14 +117,16 @@ class SimulationRunner:
             if self.current and self.current.state in ACTIVE:
                 raise Conflict('Stop the simulation or wait for it to finish before saving')
 
-    def start(self, revision, deployment, duration, topics=None):
+    def start(self, revision, deployment, duration, topics=None, case=None):
         if topics is None:
             topics = []
         if not isinstance(topics, list) or len(topics) > 32 or any(
                 not isinstance(topic, str) or not re.fullmatch(r'[A-Za-z0-9_.*:?-]{1,256}', topic)
                 or topic.startswith('-') for topic in topics):
             raise ValueError('Choose up to 32 topic patterns using names, dots, colons, * or ?')
-        seconds_ns(duration, positive=True)
+        horizon = seconds_ns(duration, positive=True)
+        if case is not None:
+            timeline_case.validate(case, horizon)
         project = self.project
         with project.mutex, self.lock:
             project.check_revision(revision)
@@ -143,7 +147,7 @@ class SimulationRunner:
             identifier = secrets.token_hex(12)
             directory = self.archive / identifier
             directory.mkdir(parents=True, mode=0o700)
-            run = Run(identifier, directory, project.saved_revision, deployment, duration, topics=tuple(dict.fromkeys(topics)))
+            run = Run(identifier, directory, project.saved_revision, deployment, duration, topics=tuple(dict.fromkeys(topics)), case=case)
             model_path = project.document(project.root_model).path
             self.current = run
             self.worker = threading.Thread(target=self._run, args=(run, model_path, deployment_doc.path, sources),
@@ -247,9 +251,13 @@ class SimulationRunner:
                     for topic in run.topics:
                         recording.extend(['--record', topic])
                     recording.extend(['--record-file', str(directory / 'capture.pcapng')])
+                controls = []
+                if run.case:
+                    controls = timeline_case.controls(run.case)
+                    (directory / 'case.json').write_text(json.dumps(run.case, indent=2) + '\n')
                 status = execute(cli + ['run', '--plan', str(directory / 'plan.json'),
                                         '--mode', 'simulated', '--duration', str(run.duration),
-                                        '--trace', str(run.trace)] + recording, run, root, env, log)
+                                        '--trace', str(run.trace)] + recording + controls, run, root, env, log)
                 summary_path = directory / 'last-status.json'
                 if run.stop.is_set() and not summary_path.is_file():
                     return
@@ -258,6 +266,10 @@ class SimulationRunner:
                 summary = json.loads(summary_path.read_text())
                 result = {key: summary[key] for key in ('stop_reason', 'ticks', 'publications')}
                 result['time_ns'] = str(summary['time_ns'])
+                if run.case and not run.stop.is_set():
+                    checks = timeline_case.evaluate(run.case, run.trace)
+                    timeline_case.junit(checks, directory / 'junit.xml')
+                    result['checks'] = checks
         except (OSError, ValueError, TypeError, KeyError) as failure:
             error = str(failure)
         finally:

@@ -165,6 +165,60 @@ a match. The preview uses the SDL inspector's array and string limits. Use
 The existing compiled frontend is included. To rebuild it, use Node.js 22.12+
 or 24 and `make frontend-editor`.
 
+### Turn a timeline window into a regression test
+
+Start with the Python tick example above. Simulate 2.2 seconds and open its
+timeline. The logical trace alone is sufficient for these checks.
+
+1. At 500 ms choose **Set A**. Move to 1 s. Open **Create test or variant**
+   and select `producer.out`. A scenario uses the half-open interval **[A, B)**.
+   The 500 ms tick counts and the 1 s tick belongs to the next interval.
+2. Keep **Exact publication count** at zero and choose **Add check**.
+   Choose `producer` and **Suspend A → B**. This suspends the producer before
+   the 500 ms event and re-enables it at 1 s. The simulator preserves its timer
+   state across the pause.
+3. Clear A for the whole run. Choose **Read every message within**, select
+   `receiver`, enter `0` ns and add the check. Reads in later waves at the same
+   virtual time meet this deadline. Choose **Run from start**. The editor
+   rebuilds the saved deployment, starts at time zero and sets the original run
+   as the comparison reference.
+4. Open the new timeline to see the verdicts. Remove the suspension, keep
+   both checks and run again. The unexpected publication at 500 ms now fails
+   the first check. **Show evidence** selects that publication. **Download JUnit**
+   exports the results of the executed case.
+
+Each check keeps the window selected when you added it. With no distinct A/B
+markers, checks cover the full simulation. The A/B measurement in the header
+counts both endpoints, whereas test windows exclude their upper boundary so that
+adjacent windows never count the same publication twice. The editor supports
+one suspension ending before the horizon and up to 32 checks per run.
+
+- **Exact publication count** also supports absence with a count of zero.
+- **Maximum silence** includes the initial and final gaps and requires a
+  publication. The limit is expressed in virtual nanoseconds.
+- **Read every message within** checks the first observed read by the named
+  component using the engine message ID. The deadline is inclusive and may fall
+  after B. A missing read or a window with no publications fails the check.
+  This measures virtual delivery to the reader, independent of CPU latency.
+
+#### Run the same case in CI
+
+Choose **Export case.json** and **Download CLI runner**. Keep both files with
+your application tests. Build the matching deployment, then run with Python
+3.10+ and the installed `ose` command on PATH:
+
+```sh
+python3 timeline_case.py case.json --plan build/plan.json --junit junit.xml
+```
+
+The runner uses only the Python standard library and the public OSE CLI. It
+returns 0 on success, 1 on an assertion failure, and 2 for an invalid case or
+execution error. The case contains timing, an optional component suspension
+and checks. Supply the same plan inputs, configuration and initial state to
+reproduce the application. Each run starts from the beginning. Saving a case
+does not copy the application, its executable code or its recordings.
+[Case format and API](docs/api.md#timeline-cases)
+
 ## Editing workflow
 
 Subsystem instances loaded from existing models appear as folded groups with

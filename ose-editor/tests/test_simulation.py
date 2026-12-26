@@ -104,6 +104,29 @@ class SimulationTests(unittest.TestCase):
             self.assertEqual(self.client.get(f'{base}/publication/{line}').json(), {'status': 'unrecorded'})
         self.assertEqual(self.client.get('/api/v1/simulation/invalid/capture').status_code, 404)
 
+    def test_timeline_case_pauses_then_resumes_and_reports_a_counterexample(self):
+        self.project.save(self.project.revision)
+        url = '/api/v1/simulation'
+        pause = dict(component='producer', from_ns='600000000', until_ns='1100000000')
+        check = dict(kind='count', topic='producer.out', limit='0',
+                     from_ns='600000000', until_ns='1100000000')
+        case = dict(version=1, duration_ns='2200000000', pause=pause, checks=[
+            check, dict(check, from_ns='0', until_ns='600000000'),
+            dict(check, from_ns='1100000000', until_ns='2200000000', kind='read', reader='receiver', limit='0')])
+        request = dict(revision=self.project.revision, deployment='deployment.json', duration=2.2, case=case)
+        response = self.client.post(url, json=request)
+        self.assertEqual(response.status_code, 202, response.text)
+        run = self.wait(lambda run: run['state'] in ('finished', 'failed'))
+        self.assertEqual(run['state'], 'finished', run)
+        base = f"{url}/{run['id']}"
+        checks = run['result']['checks']
+        self.assertEqual([x['passed'] for x in checks], [True, False, True], checks)
+        self.assertIn('publication', self.client.get(base+'/trace').text.splitlines()[checks[1]['line'] - 1])
+        self.assertIn('failures="1"', self.client.get(base+'/junit').text)
+        self.assertIn('def evaluate', self.client.get(url+'/runner').text)
+        pause['component'] = 'producer receiver'
+        self.assertEqual(self.client.post(url, json=request).status_code, 422)
+
     def test_stop_reaps_a_blocked_callback_and_releases_save(self):
         source = self.project.prepare(dict(action='source', file='components/producer/handler.py', text=(
             'import os, time\nfrom pathlib import Path\n'

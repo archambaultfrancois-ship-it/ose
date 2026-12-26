@@ -2,6 +2,7 @@
 import { expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { flushPromises, mount } from '@vue/test-utils'
+import TimelineCase from '../src/components/TimelineCase.vue'
 import SimulationTimeline from '../src/components/SimulationTimeline.vue'
 import { useProject } from '../src/store'
 import { admissions, duration, firstDifference, indexTrace, publicationAnchors, samePublication } from '../src/timeline'
@@ -130,4 +131,41 @@ it('opens a reference, jumps to divergence and compares captured fields on deman
     await flushPromises()
     expect(wrapper.text()).not.toContain('First divergence')
   } finally { wrapper.unmount(); vi.unstubAllGlobals() }
+})
+
+it('restarts a scenario with a half-open marker range and the saved deployment', async () => {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const store = useProject()
+  store.project = { revision: 'r1', model: 'model.json', workspace: {}, documents: {} }
+  const api = vi.spyOn(store, 'api').mockResolvedValue({ id: 'variant' })
+  const data = indexTrace(trace)
+  const run = { id: 'baseline', revision: 'r1', deployment: 'cpu.json', duration: 0.004, state: 'finished' }
+  const wrapper = mount(TimelineCase, { props: {
+    run, data, selected: data.events.find(event => event.kind === 'publication')!,
+    marker: data.instants[1].entries[0], clean: true,
+  }, global: { plugins: [pinia] } })
+  const press = async (label: string) => {
+    const button = wrapper.findAll('button').find(item => item.text().includes(label))!
+    await button.trigger('click')
+  }
+  try {
+    await press('Create test')
+    expect(wrapper.text()).toContain('1 publications on producer.out')
+    await press('Use observed count')
+    await press('Add check')
+    await press('Suspend A')
+    await wrapper.setProps({ clean: false })
+    expect(wrapper.findAll('button').find(item => item.text() === 'Run from start')!.attributes('disabled')).toBeDefined()
+    await wrapper.setProps({ clean: true })
+    await press('Run from start')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith('simulation', expect.objectContaining({
+      revision: 'r1', deployment: 'cpu.json', duration: 0.004,
+      case: { version: 1, duration_ns: '4000000',
+        pause: { component: 'producer', from_ns: '1000000', until_ns: '3000000' },
+        checks: [{ kind: 'count', topic: 'producer.out', limit: '1', from_ns: '1000000', until_ns: '3000000' }] },
+    }))
+    expect(wrapper.emitted('started')).toHaveLength(1)
+  } finally { wrapper.unmount() }
 })

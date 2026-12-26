@@ -24,6 +24,22 @@ files reste conditionnée à la présence de ces événements dans le moteur.
 L’éditeur signale les publications simultanées ambiguës et les valeurs manquantes.
 [Exemple et limites](../README.md#compare-two-simulations-and-inspect-values)
 
+## Troisième étape · Reproduire un incident
+
+Dans la frise d’une simulation arrivée à son terme, choisir un instant A et
+déplacer le curseur vers B. **Create test or variant** permet de vérifier un
+nombre de publications, une durée maximale de silence ou un délai de lecture.
+La fenêtre de test inclut son début et exclut sa fin. Chaque vérification
+conserve ses propres bornes. Une variante peut suspendre un composant sur
+un intervalle et le réactiver avant la fin. Le calcul repart de zéro.
+
+Le scénario exporté en JSON et son lanceur Python servent à rejouer les mêmes
+vérifications dans la CI à partir du plan compilé. Un échec renvoie à la ligne
+de trace concernée quand elle existe. Le délai mesure la lecture d’une même
+publication par le destinataire. Une exigence métier liant une requête à une
+réponse distincte demanderait encore une règle de corrélation.
+[Exercice reproductible](../README.md#turn-a-timeline-window-into-a-regression-test)
+
 ## Expérience commune à toutes les applications
 
 Le graphe conserve la topologie. La frise partage avec lui la sélection du composant, du port ou de la souscription. L’axe horizontal porte le temps virtuel et chaque piste représente un composant ou un sous-système replié. Un curseur commun synchronise frise, graphe et inspecteur. Déplacer ce curseur dans une trace terminée consulte le passé de l’exécution. Suspendre un processus, changer un paramètre ou relancer une variante demande une action distincte.

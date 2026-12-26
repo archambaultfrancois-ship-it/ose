@@ -143,11 +143,21 @@ def create_app(project, sdl_root, token=None):
 
     @app.post('/api/v1/simulation', status_code=202)
     def start_simulation(body: dict):
-        return simulation.start(body['revision'], body.get('deployment'), body.get('duration'), body.get('topics'))
+        return simulation.start(body['revision'], body.get('deployment'), body.get('duration'), body.get('topics'), body.get('case'))
 
     @app.delete('/api/v1/simulation/{identifier}')
     def stop_simulation(identifier: str):
         return simulation.cancel(identifier)
+
+    @app.get('/api/v1/simulation/runner')
+    def download_runner():
+        return FileResponse(Path(__file__).with_name('timeline_case.py'), media_type='text/plain',
+                            filename='timeline_case.py')
+
+    @app.get('/api/v1/simulation/{identifier}/junit')
+    def download_junit(identifier: str):
+        return FileResponse(simulation.artifact(identifier, 'junit.xml'), media_type='application/xml',
+                            filename='simulation-results.xml')
 
     @app.get('/api/v1/simulation/{identifier}/trace')
     def download_trace(identifier: str):

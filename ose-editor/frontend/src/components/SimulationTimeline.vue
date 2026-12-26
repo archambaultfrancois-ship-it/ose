@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useProject } from '../store'
 import { admissions, duration, firstDifference, loadTimeline, publicationAnchors, type Entry, type Timeline, type TimelineRun } from '../timeline'
+import TimelineCase from './TimelineCase.vue'
 import TimelineValues from './TimelineValues.vue'
 
 const props = defineProps<{ run: TimelineRun }>()
@@ -10,7 +11,7 @@ const previous = shallowRef<Timeline>()
 const comparisonError = ref('')
 const baseline = computed(() => reference.value?.id !== props.run.id ? reference.value : undefined)
 const difference = computed(() => previous.value && data.value && firstDifference(previous.value, data.value))
-const emit = defineEmits<{ locate: [component: string] }>()
+const emit = defineEmits<{ variant: []; locate: [component: string] }>()
 const store = useProject()
 const data = shallowRef<Awaited<ReturnType<typeof loadTimeline>>>()
 const anchorTopic = ref('')
@@ -133,6 +134,9 @@ watch(picked, name => {
         <button v-if="reference?.id !== run.id" @click="reference = run">Set as reference</button>
         <button v-if="reference" @click="reference = undefined">Clear reference</button>
       </header>
+      <TimelineCase v-if="run.state === 'finished' && data.stopped && run.duration && data.events.at(-1)?.stopReason === 'duration'"
+                    :run="run" :data="data" :selected="selected" :marker="marker" :clean="currentModel"
+                    @jump="select" @started="reference = run; emit('variant')" />
       <div v-if="reference" class="comparison">
         <strong>Reference · {{ reference.deployment }} · {{ reference.revision }} · {{ reference.id.slice(0, 8) }}</strong>
         <span v-if="!baseline"> · Open another run to compare.</span>

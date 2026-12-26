@@ -186,3 +186,36 @@ trace-only runs. The snapshot reports `topics` and the boolean `capture`.
   `message`, or `unrecorded`, `unmatched` or `ambiguous` with no message.
   Only timelines within the viewer limits are eligible. Live artifacts return
   409, absent artifacts 404 and invalid selections 422.
+
+### Timeline cases
+
+`POST /api/v1/simulation` accepts an optional `case` object. Times in this
+object and limits are unsigned decimal strings. Times use virtual nanoseconds.
+The duration must equal the simulation duration after conversion.
+
+```json
+{
+  "version": 1,
+  "duration_ns": "2200000000",
+  "pause": {"component": "producer", "from_ns": "500000000", "until_ns": "1000000000"},
+  "checks": [
+    {"topic": "producer.out", "kind": "count", "from_ns": "500000000", "until_ns": "1000000000", "limit": "0"},
+    {"topic": "producer.out", "kind": "read", "reader": "receiver", "from_ns": "0", "until_ns": "2200000000", "limit": "0"}
+  ]
+}
+```
+
+`pause` can be null. Supply a suspension or at least one check. Each check
+targets an exact topic within `[from_ns, until_ns)`. Kinds are `count` (exact
+number), `silence` (longest gap including endpoints, in ns) and `read` (first
+observed read by `reader` within the specified ns for every publication).
+The latter two require at least one publication. A suspension uses the same
+half-open convention and must resume before the horizon.
+
+The simulation snapshot includes the case and, on completion, `result.checks`
+in declaration order. Each item contains `passed`, `detail` and `line` (one-based
+trace line, null when no single event witnesses a failure). A completed run can
+have failing checks. An interrupted or incomplete simulation cannot pass a case.
+
+- `GET /api/v1/simulation/{identifier}/junit` returns the executed JUnit suite.
+- `GET /api/v1/simulation/runner` downloads the standalone Python CLI runner.
