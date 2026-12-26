@@ -1,46 +1,64 @@
 # OSE Model Editor
 
-The OSE Model Editor is the graphical authoring application for OSE
-application models, deployment documents and SDL source schemas. It is an
-independent subproject named `ose editor`, alongside `ose`, `sdl` and `ose ws`.
+Use **`ose editor`** to design a component graph, run it in virtual time and
+follow a message from its publisher to its readers. You can compare two runs,
+jump to the first difference in their traces and inspect recorded SDL fields
+side by side.
 
-Its interface combines an editable component graph, a declaration explorer,
-property inspectors, comparison tables and synchronized source editors. The
-complete source language remains accessible through structured controls,
-including advanced SDL declarations and deployment settings.
+The graph, inspectors and source editors work on the same application files.
+You can edit a subsystem, check port contracts and validate unsaved changes
+before building anything. **Simulate** builds and runs the saved application
+locally. For monitoring a deployed application or changing its live parameters,
+open the [OSE Web Console](../ose-ws/README.md).
 
-The editor works with application source files without requiring a running OSE
-application. The separate [OSE Web Console](../ose-ws/README.md) continues to
-provide runtime observation and live parameter changes.
+## Try it with a timer and a receiver
 
-## Current status
+The built-in example publishes a numbered `Tick` every 500 ms. It shows how
+two components can execute at the same virtual instant and how to inspect the
+message that connects them.
 
-The initial implementation provides the project service, Vue workspaces,
-source-preserving JSON/SDL edits, structured descriptor controls, previewed
-commands, undo/redo, validation of unsaved snapshots and recoverable saves.
-It is an authoring milestone, not yet the fully qualified initial release in
-the specification. Advanced cross-format refactorings, comprehensive XSD
-authoring and desktop browser performance qualification remain tracked in the
-[validation record](docs/validation.md). Performance figures in the
-specification are acceptance targets, not measured desktop results.
-
-- [Functional and technical specification](docs/specification.md): approved
-  design baseline, architecture, workflows, persistence and acceptance criteria.
-- [Language coverage inventory](docs/language-coverage.md): OSE/SDL constructs,
-  their structured editing surfaces and required qualification evidence.
-- [Shared terminology](../GLOSSARY.md): SDL, OSE, contracts and execution concepts.
-
-## Run from the checkout
-
-The checkout requires Python 3.10+ in `PATH` (`python3` or a versioned command
-such as `python3.12`, detected automatically). From the repository root:
+With the [installed OSE SDK](../docs/release.md#install) and `ose` on your
+`PATH`, create a project in a new directory:
 
 ```bash
-make python-info
+mkdir ose-ticks
+ose editor --root ose-ticks --create
+```
+
+From a **source checkout**, run these commands from the repository root instead:
+
+```bash
 make setup
 source vibration-watch/setenv.sh
-ose editor
+mkdir -p build/ose-ticks
+ose editor --root "$PWD/build/ose-ticks" --create
 ```
+
+Open [the editor](http://127.0.0.1:8082) and try this walkthrough:
+
+1. In **New project**, keep **Runnable example** and Python for both components.
+   Choose **Preview project files**, review the changes, apply them and **Save**.
+2. Select **Simulate** in the graph toolbar. Set the duration to `1.6` seconds,
+   enter `producer.out` in **Record topics** and select **Start simulation**.
+   Look for `Tick 1`, `Tick 2` and `Tick 3` in the log.
+3. Choose **Open timeline**. At **500 ms**, select the producer's publication,
+   then **Next observed read**. The receiver runs in a later wave at the same
+   virtual time. **Inspect recorded values** shows `count = 1`.
+4. Choose **Set as reference**. In the producer's Python handler, change
+   `Tick(count=ctx.activation_index)` to `Tick(count=ctx.activation_index + 5)`. Apply the
+   source change and save. Run again with the same duration and recording topic.
+5. Open the new timeline and choose **Go to first difference**. Inspect the
+   publication at **500 ms**. The reference shows `1` and the new run shows
+   `6`. Both runs published three messages.
+
+For a larger graph, open [Thermal Workshop](../thermal-workshop/README.md)
+with `ose editor --root /path/to/thermal-workshop`. Double-click a cell to follow
+its control loop, or record `cell_*.analyzer:analysis` to inspect all four cells.
+
+## Open an existing project and configure the editor
+
+The checkout requires Python 3.10+ in `PATH` (`python3` or a versioned command
+such as `python3.12`, detected automatically).
 
 `make setup` installs the Python dependencies for the application, editor, console
 and backend tests into `build/python-deps`. The same PATH Python runs every tool.
@@ -49,7 +67,7 @@ The bundled frontend needs no Node.js build.
 Alternatively, `ose editor setup` prepares just the editor dependencies, and
 `ose editor` does this automatically if they are missing. Initial setup needs
 pip/network access. Sourcing `setenv.sh`, `ose editor --help`, and
-`ose editor --check` never install dependencies. All editor options are forwarded:
+`ose editor --check` never install dependencies. For example, choose a port or open a project by path:
 
 ```sh
 ose editor --port 8083
@@ -71,12 +89,12 @@ explicit deployment options the editor reopens registered profiles or discovers
 remain, discovery runs again, so replacing split deployments with a single
 `deployment.json` does not block startup. Explicit `--deployment` paths must
 exist unless `--create` is supplied. `--create` starts model/deployment drafts in an
-existing directory. With a new model and deployment, **New project** offers a
-blank project with a SDL schema or a runnable tick example. Choose Python, C,
-Rust, Java or Ada separately for the timer producer and the receiver.
-**Preview project files** shows the model, deployment, schema and example
-handlers before applying them to the draft. The handlers open in **Sources**.
-Save, then select **Simulate** in the graph toolbar with the chosen toolchains installed.
+existing directory.
+
+The **Blank project** preset creates a model, a local deployment and an SDL
+schema. **Runnable example** also generates handlers. Choose Python, C, Rust,
+Java or Ada independently for each handler and install the corresponding
+toolchains before simulating. Open the generated handlers in **Sources**.
 
 ## Simulate a saved project
 
@@ -108,8 +126,8 @@ and publications at all instants in the inclusive interval.
 
 **Show in graph** locates the component in the saved model, including nested
 instances. Graph navigation requires a matching revision and clean sources.
-The timeline follows engine message identities and uses the logical trace only.
-Payload inspection requires a separate capture. The viewer accepts up to 16 MiB
+The timeline follows engine message identities in the logical trace. Select
+**Record topics** before the run to inspect payloads alongside the events. The viewer accepts up to 16 MiB
 and 100,000 lines. Larger traces remain available via **Download trace**.
 See the [timeline design and evaluation plan](docs/frise-temporelle.md).
 
@@ -421,13 +439,19 @@ qualification for port/link density and large SDL declaration sets. Model
 sources remain ordinary OSE/SDL files; diagram layout and editor preferences
 are stored separately.
 
-## Planned project ownership
+## Implementation and qualification
 
-The implementation owns its Python package, frontend, tests,
-documentation, dependency lockfiles and build outputs. Proposed locations and
-command names are specified in the architecture document. This documentation
-does not add runtime dependencies to the OSE engine or change the Web Console's
-runtime responsibilities.
+The editor is an authoring milestone. It ships with the offline SDK and supports
+model editing, local simulation, trace comparison and targeted message captures.
+The [validation record](docs/validation.md) tracks remaining qualification work,
+including mixed-format refactoring, complex XSD edits and desktop browser
+performance. The specification's performance targets still require measurement.
+
+- [Functional and technical specification](docs/specification.md): approved
+  design baseline, architecture, workflows, persistence and acceptance criteria.
+- [Language coverage inventory](docs/language-coverage.md): OSE/SDL constructs,
+  their structured editing surfaces and required qualification evidence.
+- [Shared terminology](../GLOSSARY.md): SDL, OSE, contracts and execution concepts.
 
 ## Framework release integration
 
@@ -442,4 +466,4 @@ The [release requirements](docs/specification.md#17-framework-release-bundle)
 identify packaging, installer, launcher, fallback and qualification changes.
 The release smoke check exercises installed authoring against an external
 application using the private bundled Python, without Node.js or a source
-checkout. This packaging milestone does not claim full language/UI qualification.
+checkout.
